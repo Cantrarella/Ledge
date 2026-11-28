@@ -24,6 +24,7 @@ class NotifySettingsPage(SettingsPage):
         self.sw_enabled = Switch()
         self.sw_wechat = Switch()
         self.sw_qq = Switch()
+        self.sw_other = Switch()
         self.sw_flash = Switch()
         self.sw_preview = Switch()
         self.sp_display_s = SpinBox(1, 30, 1, suffix=" 秒")
@@ -62,6 +63,7 @@ class NotifySettingsPage(SettingsPage):
             self.section("来源与隐私展示", "默认隐藏通知正文以保护隐私，点击横幅仅聚焦对应客户端窗口"),
             SettingRow("微信通知开关", "接收微信桌面端通知与闪烁提醒", self.sw_wechat),
             SettingRow("QQ 通知开关", "接收 QQ 桌面端通知与闪烁提醒", self.sw_qq),
+            SettingRow("其他系统通知开关", "接收其他应用（如 Antigravity、ChatGPT、浏览器等）的系统通知", self.sw_other),
             SettingRow("任务栏闪烁兼容模式", "官方通知权限不可用或客户端仅闪灯时兜底提示「有新消息」", self.sw_flash),
             SettingRow("显示通知摘要", "开启后才在横幅展示脱敏后的消息摘要（默认关闭）", self.sw_preview),
             SettingRow("通知显示时长", "收起态紧凑横幅单条停留时间", self.sp_display_s),
@@ -124,6 +126,7 @@ class NotifySettingsPage(SettingsPage):
         self.sw_enabled.setChecked(bool(draft.get("notify.enabled", True)))
         self.sw_wechat.setChecked(bool(draft.get("notify.wechat_enabled", True)))
         self.sw_qq.setChecked(bool(draft.get("notify.qq_enabled", True)))
+        self.sw_other.setChecked(bool(draft.get("notify.other_enabled", True)))
         self.sw_flash.setChecked(bool(draft.get("notify.flash_compat", True)))
         self.sw_preview.setChecked(bool(draft.get("notify.preview_enabled", False)))
         self.sp_display_s.setValue(int(draft.get("notify.display_seconds", 4) or 4))
@@ -142,6 +145,7 @@ class NotifySettingsPage(SettingsPage):
         draft.set("notify.enabled", bool(self.sw_enabled.isChecked()))
         draft.set("notify.wechat_enabled", bool(self.sw_wechat.isChecked()))
         draft.set("notify.qq_enabled", bool(self.sw_qq.isChecked()))
+        draft.set("notify.other_enabled", bool(self.sw_other.isChecked()))
         draft.set("notify.flash_compat", bool(self.sw_flash.isChecked()))
         draft.set("notify.preview_enabled", bool(self.sw_preview.isChecked()))
         draft.set("notify.display_seconds", int(self.sp_display_s.value()))

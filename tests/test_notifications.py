@@ -437,6 +437,36 @@ class TestNotifications(unittest.TestCase):
         self.assertEqual(nh2, 36)
         self.assertEqual(nw2, 360.0)
 
+    def test_08_real_winrt_notification_modules_and_spec_integrity(self):
+        """回归测试：确保真实 WinRT 通知绑定模块可正常导入，且 requirements.txt 与 Ledge.spec 声明完整。"""
+        if sys.platform == "win32":
+            from winrt.windows.ui.notifications import KnownNotificationBindings, NotificationKinds
+            from winrt.windows.ui.notifications.management import (
+                UserNotificationListener,
+                UserNotificationListenerAccessStatus,
+            )
+            import winrt.windows.applicationmodel  # noqa: F401
+            self.assertIsNotNone(KnownNotificationBindings)
+            self.assertIsNotNone(NotificationKinds)
+            self.assertIsNotNone(UserNotificationListener)
+            self.assertIsNotNone(UserNotificationListenerAccessStatus)
+
+        root = Path(__file__).resolve().parents[1]
+        req_text = (root / "requirements.txt").read_text(encoding="utf-8")
+        for pkg in (
+            "winrt-Windows.UI.Notifications",
+            "winrt-Windows.UI.Notifications.Management",
+            "winrt-Windows.ApplicationModel",
+        ):
+            self.assertIn(pkg, req_text)
+
+        spec_text = (root / "Ledge.spec").read_text(encoding="utf-8")
+        self.assertIn('collect_submodules("winrt.windows.ui.notifications")', spec_text)
+        self.assertIn('collect_submodules("winrt.windows.applicationmodel")', spec_text)
+
+        self.assertEqual(classify_source("electron.app.Antigravity"), ("other", "Antigravity"))
+        self.assertEqual(classify_source("OpenAI.Codex_2p2nqsd0c76g0!App"), ("other", "ChatGPT"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

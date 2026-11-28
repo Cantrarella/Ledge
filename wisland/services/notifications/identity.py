@@ -76,6 +76,11 @@ _TRUSTED_AUMID_RULES: list[tuple[str, str, str]] = [
     ("tencent.qq", "qq", "QQ"),
     ("com.tencent.qq", "qq", "QQ"),
     ("qq", "qq", "QQ"),
+    ("electron.app.antigravity", "other", "Antigravity"),
+    ("openai.codex", "other", "ChatGPT"),
+    ("com.openai.codex", "other", "ChatGPT"),
+    ("openai.chatgpt", "other", "ChatGPT"),
+    ("com.openai.chatgpt", "other", "ChatGPT"),
 ]
 
 _SOURCE_EXES: dict[str, tuple[str, ...]] = {

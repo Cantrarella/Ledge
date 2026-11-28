@@ -85,6 +85,7 @@ class _WinRTBackend:
 
     def __init__(self):
         self._listener = None
+        self.last_error: str = ""
 
     def is_supported(self) -> bool:
         if sys.platform != "win32":
@@ -106,12 +107,17 @@ class _WinRTBackend:
             from winrt.windows.ui.notifications.management import UserNotificationListenerAccessStatus
             listener = self._ensure_listener()
             st = listener.get_access_status()
+            self.last_error = ""
             if st == UserNotificationListenerAccessStatus.ALLOWED:
                 return PermissionStatus.ALLOWED
             if st == UserNotificationListenerAccessStatus.DENIED:
                 return PermissionStatus.DENIED
             return PermissionStatus.NOT_DETERMINED
-        except Exception:  # noqa: BLE001
+        except ImportError as exc:
+            self.last_error = f"缺少 WinRT 通知组件 ({exc.name or exc})"
+            return PermissionStatus.UNSUPPORTED
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = f"访问通知监听器失败: {type(exc).__name__}"
             return PermissionStatus.UNSUPPORTED
 
     async def request_access(self) -> PermissionStatus:
@@ -303,7 +309,8 @@ class WindowsNotificationSource(QtCore.QObject):
                     perm = PermissionStatus.DENIED
 
             if perm != PermissionStatus.ALLOWED:
-                self._emit_status(perm, False, "")
+                backend_err = str(getattr(self._backend, "last_error", "") or "")
+                self._emit_status(perm, False, backend_err)
             else:
                 self._emit_status(perm, True, "")
 
@@ -329,10 +336,11 @@ class WindowsNotificationSource(QtCore.QObject):
                     if self._stop_ev.is_set():
                         break
                     new_perm = self._backend.get_access_status()
-                    if new_perm != perm:
+                    backend_err = str(getattr(self._backend, "last_error", "") or "")
+                    if new_perm != perm or backend_err != self.last_error:
                         perm = new_perm
                         self._baseline_done = False
-                        self._emit_status(perm, perm == PermissionStatus.ALLOWED, "")
+                        self._emit_status(perm, perm == PermissionStatus.ALLOWED, "" if perm == PermissionStatus.ALLOWED else backend_err)
                     continue
 
                 now_m = time.monotonic()

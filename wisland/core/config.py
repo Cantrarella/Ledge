@@ -97,7 +97,11 @@ DEFAULTS: dict = {
             "weixin.exe": {"name": "微信", "kind": "wechat"},
             "wechat.exe": {"name": "微信", "kind": "wechat"},
             "qq.exe": {"name": "QQ", "kind": "qq"},
+            "qqnt.exe": {"name": "QQ", "kind": "qq"},
             "thunderbird.exe": {"name": "邮件", "kind": "mail"},
+            "antigravity.exe": {"name": "Antigravity", "kind": "other"},
+            "chatgpt.exe": {"name": "ChatGPT", "kind": "other"},
+            "codex.exe": {"name": "Codex", "kind": "other"},
         },
         "open": {
             "qq": "",          # 例：C:/Program Files/Tencent/QQNT/QQ.exe
