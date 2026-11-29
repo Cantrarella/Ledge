@@ -18,9 +18,9 @@ W = QtGui.QFont.Weight
 CLOCK_STYLES: tuple[dict, ...] = (
     {"key": "minimal", "label": "简约", "font_file": None, "px": 15.0, "weight": W.DemiBold, "italic": False, "glow": False},
     {"key": "segment", "label": "数码管", "font_file": None, "px": 14.5, "weight": W.DemiBold, "italic": False, "glow": True},
-    {"key": "neon", "label": "霓虹", "font_file": "Orbitron-SemiBold.ttf", "px": 14.5, "weight": W.DemiBold, "italic": False, "glow": True},
+    {"key": "neon", "label": "霓虹", "font_file": "Orbitron-SemiBold.ttf", "px": 13.0, "weight": W.DemiBold, "italic": False, "glow": True},
     {"key": "serif", "label": "衬线", "font_file": "InstrumentSerif-Italic.ttf", "px": 18.0, "weight": W.Normal, "italic": True, "glow": False},
-    {"key": "wide", "label": "宽体", "font_file": "Unbounded-SemiBold.ttf", "px": 13.5, "weight": W.DemiBold, "italic": False, "glow": False},
+    {"key": "wide", "label": "宽体", "font_file": "Unbounded-SemiBold.ttf", "px": 11.5, "weight": W.DemiBold, "italic": False, "glow": False},
     {"key": "condensed", "label": "窄体", "font_file": "BebasNeue-Regular.ttf", "px": 18.0, "weight": W.Normal, "italic": False, "glow": False},
     {"key": "rounded", "label": "圆润", "font_file": "Fredoka-SemiBold.ttf", "px": 15.5, "weight": W.DemiBold, "italic": False, "glow": False},
 )
@@ -783,9 +783,9 @@ def build_temperature_font(style_key: str) -> QtGui.QFont:
     scale_px = {
         "minimal": 14.0,
         "segment": 13.5,
-        "neon": 13.5,
+        "neon": 12.0,
         "serif": 16.5,
-        "wide": 12.5,
+        "wide": 10.0,
         "condensed": 16.5,
         "rounded": 14.5,
     }.get(key, 14.0)

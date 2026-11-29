@@ -648,8 +648,11 @@ class CompactView:
         return self.vertical_rest_height()
 
     def _badge_extra_width(self, nb: int | None = None) -> float:
+        """横条未读圆点对称预留宽度：1 点 +18px，2 点（横排）与 3 点（「∵」倒三角）均占 2 点宽度（+26px）。"""
         count = sum(1 for v in self.badges.values() if v) if nb is None else int(nb)
-        return float(2 * (8 + count * 4 + max(0, count - 1) * 5.5)) if count else 0.0
+        if count <= 0:
+            return 0.0
+        return 18.0 if count == 1 else 26.0
 
     def idle_horizontal_width(self) -> float:
         """返回横向收起态时间/天气条的目标宽度（含未读色点对称预留），供时钟态与顶底边音量条共用。"""
@@ -885,7 +888,10 @@ class CompactView:
         p.drawText(bot, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter, zh)
 
     def _badges_w(self) -> float:
-        return 12 + 12 * sum(1 for v in self.badges.values() if v)
+        count = sum(1 for v in self.badges.values() if v)
+        if count <= 0:
+            return 0.0
+        return 14.0 if count == 1 else 22.0
 
     def _paint_no_media(self, p, r, a):
         txt = "未在播放"
@@ -923,22 +929,39 @@ class CompactView:
         self._badges(p, x, cy, a)
 
     def _badges(self, p, right: float, cy: float, a: float) -> float:
-        """在岛体最右侧按固定顺序（1. QQ  2. 微信  3. 邮件）绘制未读色点（直径约 3.8px，间距 5.5px）。"""
+        """在横条最右侧按固定顺序（QQ / 微信 / 邮件）绘制未读色点：
+        1 点居中；2 点左右横排；3 点「∵」倒三角（上 2 下 1）。"""
         active = [k for k in ("qq", "wechat", "mail") if self.badges.get(k)]
         if not active:
             return right
-        dot_d = 3.8
-        gap = 5.5
-        total_w = len(active) * dot_d + max(0, len(active) - 1) * gap
-        x = right - total_w
+        dot_d = 3.6
+        r = dot_d / 2.0
+        h_gap = 4.2
         p.setPen(Qt.PenStyle.NoPen)
-        for kind in active:
+
+        def _draw_dot(cx: float, y: float, kind: str):
             c = QtGui.QColor(KIND_COLORS.get(kind, KIND_COLORS["other"]))
             c.setAlphaF(a)
             p.setBrush(c)
-            p.drawEllipse(QtCore.QPointF(x + dot_d / 2.0, cy), dot_d / 2.0, dot_d / 2.0)
-            x += dot_d + gap
-        return right - total_w
+            p.drawEllipse(QtCore.QPointF(cx, y), r, r)
+
+        n = len(active)
+        if n == 1:
+            _draw_dot(right - r, cy, active[0])
+            return right - dot_d
+        if n == 2:
+            cx_right = right - r
+            cx_left = cx_right - (dot_d + h_gap)
+            _draw_dot(cx_left, cy, active[0])
+            _draw_dot(cx_right, cy, active[1])
+            return cx_left - r
+        cx_right = right - r
+        cx_left = cx_right - (dot_d + h_gap)
+        cx_mid = (cx_left + cx_right) * 0.5
+        _draw_dot(cx_left, cy - 3.2, active[0])
+        _draw_dot(cx_right, cy - 3.2, active[1])
+        _draw_dot(cx_mid, cy + 3.2, active[2])
+        return cx_left - r
 
     @staticmethod
     def _tabular_font(px: float, weight: QtGui.QFont.Weight) -> QtGui.QFont:
