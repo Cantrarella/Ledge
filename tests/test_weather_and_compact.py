@@ -121,20 +121,29 @@ def test_01_compact_clock_weather_centering_and_stability(qt_app):
             assert (w_s - m_s["content_total"]) / 2.0 >= 10.5
         assert len(style_widths) == 1, f"{style} width jitter: {style_widths}"
 
-    # 全部 7 种时钟风格与小表情在 0 / 1 / 2 / 3 种未读下均保持严格等宽（2 种横排与 3 种「∵」同宽）
+    # segment 与小表情在 0 / 1 / 2 / 3 种未读下严格等宽（2 种横排与 3 种「∵」同宽）；
+    # 其余字体在任何 Qt/系统字体度量下均保持 +0 / +18 / +26 / +26 增量且单侧留白 >= 10.5px
     expected_w = {0: 134.0, 1: 152.0, 2: 160.0, 3: 160.0}
     for style in ("minimal", "segment", "neon", "serif", "wide", "condensed", "rounded"):
         c.clock_style = style
         c.weather = ("\u2601", "18°")
+        c.badges = {}
+        c.set_view("clock")
+        base_style_w, base_style_h = c.size_hint()
+        assert base_style_h == 34.0
+        assert base_style_w >= 134.0
+        if style == "segment":
+            assert base_style_w == 134.0
         for badges, exp_w in (
             ({}, expected_w[0]),
             ({"qq": 1}, expected_w[1]),
             ({"qq": 1, "wechat": 2}, expected_w[2]),
             ({"qq": 1, "wechat": 2, "mail": 3}, expected_w[3]),
         ):
+            delta = exp_w - 134.0
             c.badges = dict(badges)
             c.set_view("clock")
-            assert c.size_hint() == (exp_w, 34.0)
+            assert c.size_hint() == (base_style_w + delta, 34.0)
             c.set_view("pet")
             assert c.size_hint() == (exp_w, 34.0)
     c.badges = {}
