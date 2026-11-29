@@ -102,13 +102,13 @@ def test_01_compact_clock_weather_centering_and_stability(qt_app):
         r = QtCore.QRectF(0, 0, w, 40)
         m = c._idle_layout_metrics(r)
         assert m["has_weather"] is True
-        assert 10.0 <= m["gap"] <= 15.0
+        assert 8.5 <= m["gap"] <= 15.0
         group_center = m["group_left"] + m["content_total"] / 2.0
         assert abs(group_center - r.center().x()) <= 2.0
         assert m["clock_rect"].right() <= m["icon_rect"].left()
         assert m["icon_rect"].right() <= m["temp_rect"].left()
 
-    # 温度为负数或三位数时，岛体宽度不突然变化（含宽体等超过 146px 的字体风格），且单侧留白 >= 15px
+    # 温度为负数或三位数时，岛体宽度不突然变化（含宽体等超过 134px 的字体风格），且单侧留白 >= 11px
     assert len(widths) == 1
     for style in ("minimal", "segment", "serif", "condensed", "rounded", "wide", "neon"):
         c.clock_style = style
@@ -118,18 +118,18 @@ def test_01_compact_clock_weather_centering_and_stability(qt_app):
             w_s, _ = c.size_hint()
             style_widths.add(w_s)
             m_s = c._idle_layout_metrics(QtCore.QRectF(0, 0, w_s, 40))
-            assert (w_s - m_s["content_total"]) / 2.0 >= 14.5
+            assert (w_s - m_s["content_total"]) / 2.0 >= 10.5
         assert len(style_widths) == 1, f"{style} width jitter: {style_widths}"
 
-    # 主流时钟风格（含 segment）与小表情在无/有未读下均保持 146px 对齐
+    # 主流时钟风格（含 segment）与小表情在无未读下均保持 134px 对齐
     c.clock_style = "segment"
     c.weather = ("\u2601", "18°")
     c.set_view("clock")
     w_clock, h_clock = c.size_hint()
     c.set_view("pet")
     w_pet, h_pet = c.size_hint()
-    assert (w_clock, h_clock) == (146.0, 34.0)
-    assert (w_pet, h_pet) == (146.0, 34.0)
+    assert (w_clock, h_clock) == (134.0, 34.0)
+    assert (w_pet, h_pet) == (134.0, 34.0)
     c.set_view("clock")
     c.clock_style = "minimal"
 

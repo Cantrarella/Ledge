@@ -43,7 +43,7 @@ H_VERT_BADGE_EXTRA = 12
 _MIN_DISMISS_BANNER_W = 68.0
 SUB_HOLD_S = 7.0    # 最后一句字幕之后保留多久再回到原来的视图
 W_TEXT = 640        # 显示歌词 / 实时字幕时的胶囊宽度（约为普通收起态的 3 倍）
-_IDLE_WEATHER_GAP = 10.5
+_IDLE_WEATHER_GAP = 9.0
 _NOTIFY_LEFT_INSET = 18.0
 
 
@@ -662,7 +662,7 @@ class CompactView:
                 measure_temperature(self.clock_style, self.weather[1])["total_w"],
             )
             weather_w = 15.0 + 4.5 + temp_w
-            base_w = max(146, int(math.ceil(clock_w + _IDLE_WEATHER_GAP + weather_w + 30)))
+            base_w = max(134, int(math.ceil(clock_w + _IDLE_WEATHER_GAP + weather_w + 22)))
         else:
             base_w = max(96, int(math.ceil(clock_w + 36)))
         return float(base_w + self._badge_extra_width(nb))
@@ -722,7 +722,7 @@ class CompactView:
             w = clamp(math.ceil(tw) + 128, 190, 334)
             return _cap_w(w + nb * 12), float(H_MEDIA)
         if m == "pet":
-            return _cap_w(146 + self._badge_extra_width(nb)), float(H_IDLE)
+            return _cap_w(134 + self._badge_extra_width(nb)), float(H_IDLE)
         return _cap_w(self.idle_horizontal_width()), float(H_IDLE)
 
     def _karaoke_glow_strength(self, idx: int, pos_now: float, cur_frac: float) -> float:
