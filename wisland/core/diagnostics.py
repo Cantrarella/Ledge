@@ -98,15 +98,30 @@ def write_crash_report(
         return None
 
 
-def _prune_old_native_crashes(data_dir: Path, keep: int = 5) -> None:
-    """保留最近 keep 份按进程区分的原生崩溃日志，顺带清理旧单文件残留。"""
+_FAULT_HEADER_SEP = "----------------------------------------"
+
+
+def _has_native_fault_payload(path: Path) -> bool:
+    """判断原生崩溃日志是否包含实际故障堆栈（仅含启动头的活跃进程占位文件不计入保留名额）。"""
     try:
-        files = sorted(
-            data_dir.glob("crash-native-*.log"),
+        txt = path.read_text(encoding="utf-8", errors="replace")
+        if _FAULT_HEADER_SEP in txt:
+            _, _, tail = txt.partition(_FAULT_HEADER_SEP)
+            return bool(tail.strip())
+        return bool(txt.strip())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _prune_old_native_crashes(data_dir: Path, keep: int = 5) -> None:
+    """仅对包含真实故障内容的日志执行最近 keep 份淘汰；活跃进程的空占位文件不占用名额。"""
+    try:
+        fault_files = sorted(
+            (p for p in data_dir.glob("crash-native-*.log") if _has_native_fault_payload(p)),
             key=lambda p: p.stat().st_mtime,
             reverse=True,
         )
-        for old in files[keep:]:
+        for old in fault_files[keep:]:
             old.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001
         pass

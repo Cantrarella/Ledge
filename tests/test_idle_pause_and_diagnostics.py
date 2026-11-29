@@ -117,11 +117,29 @@ def test_per_process_native_fault_log_has_header_and_prunes(tmp_path: Path):
         "fault_header_bytes": 0,
     })
     try:
-        # 预置 6 个旧文件，验证保留上限
-        for i in range(6):
+        # 预置 5 份包含真实故障堆栈的旧日志 + 1 份仅含启动头的活跃占位文件
+        header_only = tmp_path / "crash-native-20261129-235959-99999.log"
+        header_only.write_text(
+            f"=== {diagnostics.DISPLAY_NAME} {diagnostics.APP_VERSION_TAG} Native Fault Log ===\n"
+            "Started: 2026-11-29 23:59:59\n"
+            "PID: 99999\n"
+            "Frozen: True\n"
+            "----------------------------------------\n",
+            encoding="utf-8",
+        )
+        os.utime(header_only, (2000, 2000))
+
+        fault_files = []
+        for i in range(5):
             p = tmp_path / f"crash-native-2026110{i}-00000{i}-1{i}.log"
-            p.write_text("old", encoding="utf-8")
+            p.write_text(
+                f"=== {diagnostics.DISPLAY_NAME} {diagnostics.APP_VERSION_TAG} Native Fault Log ===\n"
+                f"Started: 2026-11-0{i} 00:00:0{i}\nPID: 1{i}\n----------------------------------------\n"
+                "Fatal Python error: Segmentation fault\n",
+                encoding="utf-8",
+            )
             os.utime(p, (1000 + i, 1000 + i))
+            fault_files.append(p)
 
         log_path = tmp_path / "wisland.log"
         diagnostics.setup_crash_logging(tmp_path, log_path)
@@ -129,14 +147,21 @@ def test_per_process_native_fault_log_has_header_and_prunes(tmp_path: Path):
         assert isinstance(fp_path, Path) and fp_path.is_file()
         assert f"-{os.getpid()}.log" in fp_path.name
 
+        # 活跃占位文件不得挤占 5 份真实故障记录的保留名额，也不得误删另一活跃占位文件
+        assert header_only.is_file()
+        for p in fault_files:
+            assert p.is_file()
+
         txt = fp_path.read_text(encoding="utf-8")
         assert f"PID: {os.getpid()}" in txt
         assert "Started:" in txt
         assert diagnostics.APP_VERSION_TAG in txt
 
-        # 正常退出清理无崩溃堆栈的占位文件
+        # 正常退出清理无崩溃堆栈的占位文件后，5 份故障记录依然完整
         diagnostics._cleanup_clean_native_fault_log()
         assert not fp_path.exists()
+        for p in fault_files:
+            assert p.is_file()
     finally:
         diagnostics._cleanup_clean_native_fault_log()
         diagnostics._CRASH_STATE.update(orig_state)

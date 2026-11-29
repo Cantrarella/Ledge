@@ -166,7 +166,7 @@ class TestConfigAndSettings(unittest.TestCase):
         try:
             # 1) 刚初始化/运动过渡时为 60 FPS (16ms)
             self.assertEqual(isl.timer.interval(), 16)
-            # 2) 收起态静止且无音乐/提醒/表情活动时（compact.busy() == False），_tick 降为 30 FPS (33ms)
+            # 2) 收起态静止且无音乐/提醒/表情活动时（compact.busy() == False），_tick 停止定时器
             isl.mode = "anchored"
             isl.expanded = False
             isl.sw.snap(isl.compact.size_hint()[0])
@@ -174,10 +174,11 @@ class TestConfigAndSettings(unittest.TestCase):
             isl.compact.set_view("clock")
             isl.compact.activity = None
             isl._tick()
-            self.assertEqual(isl.timer.interval(), 33)
+            self.assertFalse(isl.timer.isActive())
             # 3) 当有活动通知（busy() == True）时，立即恢复 60 FPS (16ms)
             isl.activity({"glyph": "\uE73E", "title": "测试活动"}, 2.0)
             isl._tick()
+            self.assertTrue(isl.timer.isActive())
             self.assertEqual(isl.timer.interval(), 16)
         finally:
             isl.close()

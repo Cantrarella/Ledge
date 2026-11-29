@@ -450,7 +450,7 @@ def test_05_adaptive_fps_memory_stability_and_clean_thread_exit(qt_app, tmp_path
         isl._tick()
         assert isl.timer.interval() == 16
 
-        # 2) 收起且弹簧静止、clock 视图空闲时降为 33ms (~30 FPS)
+        # 2) 收起且弹簧静止、clock 视图空闲时停止帧循环
         isl.collapse()
         isl.compact.set_view("clock")
         cw, ch = isl.compact.size_hint()
@@ -461,11 +461,13 @@ def test_05_adaptive_fps_memory_stability_and_clean_thread_exit(qt_app, tmp_path
         isl.neck_s.snap(1.0)
         isl.poke.snap(0.0)
         isl._tick()
-        assert isl.timer.interval() == 33
+        assert not isl.timer.isActive()
 
         # 3) 切到 pet 小表情（busy=True）时切回 16ms (~60 FPS)
         isl.compact.set_view("pet")
+        isl._kick()
         isl._tick()
+        assert isl.timer.isActive()
         assert isl.timer.interval() == 16
     finally:
         cfg.set("island.edge", orig_edge, save=False)
