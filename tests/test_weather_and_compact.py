@@ -2663,10 +2663,9 @@ def test_11_snap_switches_idle_33ms_timer_to_16ms():
         isl.sh.snap(ch)
         isl._update_geometry(force=True)
 
-        # 1) 推进到收起空闲态：定时器运行且周期进入 33 ms
+        # 1) 推进到收起时钟静止态：定时器停止；模拟从 33 ms 切入 snap 仍立即切到 16 ms 并重排
         isl._tick()
-        assert isl.timer.isActive()
-        assert isl.timer.interval() == 33
+        assert not isl.timer.isActive()
 
         # 模拟刚重排 33 ms 周期（remainingTime > 16），松手进入 snap 必须立刻切到 16 ms 并重排
         isl.timer.start(33)
@@ -2702,17 +2701,15 @@ def test_11_snap_switches_idle_33ms_timer_to_16ms():
         assert isl.timer.interval() == 16
         assert 0 <= isl.timer.remainingTime() <= 16
 
-        # 4) 回弹落定后继续按原有空闲规则回到 33 ms
+        # 4) 回弹落定后继续按静止规则停止帧循环（重设 interval 为 16 ms）
         for _ in range(180):
             isl._last = time.perf_counter() - (1.0 / 60.0)
             isl._tick()
-            if isl.mode == "anchored" and isl.sw.rest and isl.sh.rest:
-                isl._last = time.perf_counter() - (1.0 / 60.0)
-                isl._tick()
+            if isl.mode == "anchored" and isl.sw.rest and isl.sh.rest and not isl.timer.isActive():
                 break
         assert isl.mode == "anchored"
-        assert isl.timer.isActive()
-        assert isl.timer.interval() == 33
+        assert not isl.timer.isActive()
+        assert isl.timer.interval() == 16
     finally:
         cfg.set("island.edge", orig_edge, save=False)
         cfg.set("island.pos", orig_pos, save=False)

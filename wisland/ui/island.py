@@ -242,6 +242,7 @@ class Island(QtWidgets.QWidget):
         self.timer.timeout.connect(self._tick)
         self.poll = QtCore.QTimer(self, interval=25, timeout=self._poll_hover)
         self._click_timer = QtCore.QTimer(self, singleShot=True, timeout=self._single_click)
+        self._minute_timer = QtCore.QTimer(self, singleShot=True, timeout=self._on_minute_tick)
         self._dbl_filter = _BlankDoubleClick(self)
         app_inst = QtWidgets.QApplication.instance()
         if app_inst is not None:
@@ -256,6 +257,7 @@ class Island(QtWidgets.QWidget):
         theme.changed.connect(self.update)
 
         self._place_initial()
+        self._schedule_minute_tick()
 
     # ================================================================ 屏幕 / 位置
     def _pick_screen(self) -> QtGui.QScreen:
@@ -1063,10 +1065,35 @@ class Island(QtWidgets.QWidget):
             # 空闲 33 ms 周期切回 60 fps：立即按 16 ms 重排下一次触发，避免首帧等待旧空闲定时器到期
             self.timer.start(16)
 
+    def _schedule_minute_tick(self):
+        """对齐到下一整分钟边界，保证时钟静止停帧后也能准点刷新分钟。"""
+        now = time.time()
+        ms = max(100, int((60.0 - (now % 60.0)) * 1000) + 50)
+        self._minute_timer.start(ms)
+
+    def _on_minute_tick(self):
+        self._schedule_minute_tick()
+        if not self.expanded and not self._fs_hidden:
+            _, cm = self.compact.layout_state()
+            if cm == "idle":
+                self.update()
+                self._kick()
+
     def _needs_frames(self) -> bool:
         if self.mode != "anchored" or self.drips or self._bd_prev is not None or self._collapse_snap is not None:
             return True
-        for s in (self.sw, self.sh, self.content_a, self.compact_a, self.neck_s, self._spot_a):
+        for s in (
+            self.sw,
+            self.sh,
+            self.along,
+            self.gap,
+            self.content_a,
+            self.compact_a,
+            self.neck_s,
+            self._spot_a,
+            self.poke,
+            self._neck_detach_sp,
+        ):
             if not s.rest:
                 return True
         if self.expanded and self._spot_a.x > 0.01:
@@ -1075,7 +1102,11 @@ class Island(QtWidgets.QWidget):
             if (time.monotonic() - self._spot_last_move) < 1.0:
                 return True
         if not self.expanded and not self._fs_hidden:
-            return True                  # 收起态：常态动画（圆角呼吸 + 边缘流光）持续运行
+            _, cm = self.compact.layout_state()
+            # 仅在非静止时钟态（pet/media/subtitle/activity）或模式过渡期保持持续帧循环；
+            # 纯时钟/天气静止态停帧，靠分钟边界、背景变化、天气/未读/鼠标事件按需唤醒
+            if cm != "idle" or self.compact.busy() or (time.monotonic() - self.compact._mode_t) < 0.35:
+                return True
         return False
 
     def _tick(self):
@@ -2526,6 +2557,8 @@ class Island(QtWidgets.QWidget):
                 if int(msg.wParam) in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC):
                     self._last = time.perf_counter()
                     self._on_screens_changed()
+                    self._schedule_minute_tick()
+                    self._kick()
                     QtCore.QTimer.singleShot(0, self.ensure_topmost)
                     self.resumed_from_sleep.emit()
             elif msg.message == WM_DEVICECHANGE:
@@ -2569,6 +2602,7 @@ class Island(QtWidgets.QWidget):
         self.timer.stop()
         self.poll.stop()
         self._click_timer.stop()
+        self._minute_timer.stop()
         self._life_timer.stop()
         self.unread_dock._timer.stop()
         self.backdrop.stop()

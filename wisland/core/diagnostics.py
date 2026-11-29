@@ -2,6 +2,7 @@
 """崩溃日志捕获与脱敏诊断包导出工具。"""
 from __future__ import annotations
 
+import atexit
 import faulthandler
 import os
 import platform
@@ -26,6 +27,8 @@ _SECRET_RE = re.compile(
 _CRASH_STATE = {
     "installed": False,
     "fault_fp": None,
+    "fault_path": None,
+    "fault_header_bytes": 0,
 }
 
 
@@ -95,8 +98,47 @@ def write_crash_report(
         return None
 
 
+def _prune_old_native_crashes(data_dir: Path, keep: int = 5) -> None:
+    """保留最近 keep 份按进程区分的原生崩溃日志，顺带清理旧单文件残留。"""
+    try:
+        files = sorted(
+            data_dir.glob("crash-native-*.log"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for old in files[keep:]:
+            old.unlink(missing_ok=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cleanup_clean_native_fault_log() -> None:
+    """进程正常退出且未触发任何原生崩溃（仅含启动头）时清理自身占位文件，避免短命进程堆积。"""
+    fp = _CRASH_STATE.get("fault_fp")
+    path = _CRASH_STATE.get("fault_path")
+    hdr_bytes = int(_CRASH_STATE.get("fault_header_bytes") or 0)
+    try:
+        if faulthandler.is_enabled():
+            faulthandler.disable()
+    except Exception:  # noqa: BLE001
+        pass
+    if fp is not None:
+        try:
+            fp.flush()
+            fp.close()
+        except Exception:  # noqa: BLE001
+            pass
+        _CRASH_STATE["fault_fp"] = None
+    if isinstance(path, Path):
+        try:
+            if path.is_file() and path.stat().st_size <= hdr_bytes:
+                path.unlink(missing_ok=True)
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def setup_crash_logging(data_dir: Path, log_path: Path) -> None:
-    """启用原生 faulthandler 与 Python 主/子线程未捕获异常落盘。"""
+    """启用原生 faulthandler（按进程区分文件并写入启动归属头）与 Python 未捕获异常落盘。"""
     data_dir.mkdir(parents=True, exist_ok=True)
     rotate_log_if_needed(log_path)
     if _CRASH_STATE["installed"]:
@@ -104,11 +146,25 @@ def setup_crash_logging(data_dir: Path, log_path: Path) -> None:
     _CRASH_STATE["installed"] = True
 
     try:
-        fault_path = data_dir / "crash-native.log"
-        rotate_log_if_needed(fault_path, max_bytes=512 * 1024)
+        _prune_old_native_crashes(data_dir, keep=5)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        pid = os.getpid()
+        fault_path = data_dir / f"crash-native-{stamp}-{pid}.log"
+        header = (
+            f"=== {DISPLAY_NAME} {APP_VERSION_TAG} Native Fault Log ===\n"
+            f"Started: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"PID: {pid}\n"
+            f"Frozen: {bool(getattr(sys, 'frozen', False))}\n"
+            f"----------------------------------------\n"
+        )
         fp = open(fault_path, "a", encoding="utf-8")
+        fp.write(header)
+        fp.flush()
         _CRASH_STATE["fault_fp"] = fp
+        _CRASH_STATE["fault_path"] = fault_path
+        _CRASH_STATE["fault_header_bytes"] = fault_path.stat().st_size if fault_path.is_file() else len(header.encode("utf-8"))
         faulthandler.enable(file=fp, all_threads=True)
+        atexit.register(_cleanup_clean_native_fault_log)
     except Exception:  # noqa: BLE001
         pass
 
