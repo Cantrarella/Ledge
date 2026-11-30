@@ -311,3 +311,51 @@ def test_lyrics_sqlite_per_track_disk_cache_and_legacy_json_migration(monkeypatc
     for idx in (2, 3, 4):
         got = svc._disk_get(f"id:s{idx}")
         assert got is not None and got.lines == [f"song-{idx}"]
+
+
+def test_instrumental_credits_only_filtering_and_cache_purge(tmp_path, monkeypatch):
+    """验证纯音乐仅含作曲/编曲等元信息时判空（回落歌名），且不跨平台盲搜、旧缓存自动剔除。"""
+    import wisland.services.lyrics as lyr_mod
+    from wisland.services.lyrics import Lyrics, LyricsService, parse_lrc
+
+    # 1) 仅含作曲/编曲/演奏（含 >40s 与无冒号格式），无“纯音乐”字样 -> 必须返回空
+    lrc_credits_only = (
+        "[00:00.00] 作曲 : 久石让\n"
+        "[00:03.00] 编曲 久石让\n"
+        "[00:52.00] 钢琴 : 久石让\n"
+        "[01:20.00] 出品: Studio Ghibli\n"
+    )
+    assert parse_lrc(lrc_credits_only) == []
+
+    # 2) 正常带歌词歌曲（含开头与结尾制作信息）-> 仅剥离头尾制作信息，保留正文歌词
+    lrc_normal = (
+        "[00:00.00] 作词 : 方文山\n"
+        "[00:02.00] 作曲 : 周杰伦\n"
+        "[00:15.00] 素胚勾勒出青花笔锋浓转淡\n"
+        "[00:20.00] 瓶身描绘的牡丹一如你初妆\n"
+        "[03:50.00] 混音 : 周杰伦\n"
+    )
+    assert [s for _, s in parse_lrc(lrc_normal)] == [
+        "素胚勾勒出青花笔锋浓转淡",
+        "瓶身描绘的牡丹一如你初妆",
+    ]
+
+    # 3) 网易云返回 pureMusic/nolyric 且有 song_id 时，直接停止跨平台盲搜
+    monkeypatch.setattr(lyr_mod, "_DISK_CACHE_FILE", tmp_path / "lyrics_cache.json")
+    svc = LyricsService()
+    called_fallback = []
+    monkeypatch.setattr(
+        svc,
+        "_fetch_netease",
+        lambda m: (_ for _ in ()).throw(lyr_mod._PureMusicSignal()),
+    )
+    monkeypatch.setattr(svc, "_fetch_kugou", lambda m: called_fallback.append("kugou") or Lyrics([(0.0, "假歌词")], []))
+    assert svc._fetch_remote({"song_id": "12345", "title": "Summer", "artist": "久石让", "duration": 140}) is None
+    assert called_fallback == []
+
+    # 4) 带 (Instrumental) / （纯音乐）标签直接判定无歌词
+    assert svc._fetch_remote({"title": "Summer (Instrumental)", "artist": "久石让", "duration": 140}) is None
+
+    # 5) 旧 SQLite 缓存若存了纯制作信息行，读取时自动过滤并清理
+    svc._disk_put("id:dirty", Lyrics([(0.0, "作曲 : 久石让"), (50.0, "编曲 : 久石让")], []))
+    assert svc._disk_get("id:dirty") is None

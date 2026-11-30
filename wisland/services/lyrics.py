@@ -34,8 +34,33 @@ _KRC_KEY = bytes([64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 11
 _OFFSET = re.compile(r"\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
 # 开头的制作信息（含带空格的中英文混排，如 "和声编写 Harmonic Arrangement:"）不当作歌词显示
 _CREDIT = re.compile(r"^\s*[^:：，。！？；]{1,36}\s*[:：]")
-_INSTRUMENTAL_PLACEHOLDER = re.compile(r"没有填词的纯音乐|纯音乐[，,\s]*请欣赏|no\s+lyrics", re.IGNORECASE)
+# 标准词曲制作人/版权元数据关键字（支持冒号、横线、斜杠或空格分隔，覆盖全时段纯音乐元数据识别）
+_META_CREDIT_LINE = re.compile(
+    r"^\s*(?:"
+    r"作词|词|作曲|曲|编曲|作编曲|词曲|制作人?|监制|策划|统筹|出品人?|出品方?|出品|发行|宣发|版权|鸣谢|"
+    r"混音|母带|录音|缩混|和声|配唱|人声|演唱|演奏|独奏|伴奏|指挥|乐团|交响乐团|"
+    r"吉他|木吉他|电吉他|贝斯|鼓|架子鼓|钢琴|键盘|小提琴|大提琴|弦乐|笛|萧|古筝|琵琶|二胡|唢呐|萨克斯|"
+    r"OP|SP|Lyrics?|Lyricist|Composed?\s*by|Composer|Music\s*by|Arranged?\s*by|Arranger|Arrangement|"
+    r"Produced?\s*by|Producer|Mixing|Mixed\s*by|Mastering|Mastered\s*by|Recorded?\s*by|Recording|"
+    r"Vocals?|Performed?\s*by|Backing\s*Vocals?|Piano|Guitar|Violin|Cello|Strings|Drums|Bass"
+    r")(?:\s*[:：\-/|]\s*|\s+).*$",
+    re.IGNORECASE,
+)
+_INSTRUMENTAL_PLACEHOLDER = re.compile(
+    r"没有填词的纯音乐|纯音乐[，,\s]*请欣赏|no\s+lyrics|"
+    r"^\s*[(\[（【]?\s*(?:纯音乐|伴奏|instrumental|off\s*vocal)\s*[)\]）】]?\s*$",
+    re.IGNORECASE,
+)
+_PURE_TITLE_TAG = re.compile(
+    r"(?:[\(\[（【]\s*(?:纯音乐|伴奏|instrumental|off\s*vocal)\s*[\)\]）】])|"
+    r"(?:\b(?:instrumental|off\s*vocal)\b\s*$)",
+    re.IGNORECASE,
+)
 _VERSION_TAG = re.compile(r"\b(live|remix|dj|instrumental|karaoke)\b|伴奏|纯音乐|现场|翻唱", re.IGNORECASE)
+
+
+class _PureMusicSignal(Exception):
+    """平台接口明确标记当前曲目为纯音乐（nolyric/pureMusic），终止跨平台盲搜。"""
 _DISK_CACHE_FILE = DATA_DIR / "lyrics_cache.json"
 _DISK_CACHE_TTL = 7 * 86400
 _DISK_CACHE_MAX = 200
@@ -50,15 +75,29 @@ def decrypt_krc(b64_content: str) -> str:
     return zlib.decompress(dec).decode("utf-8", "replace")
 
 
+def _is_credit_or_placeholder(text: str) -> bool:
+    """判断单行文本是否仅为制作人元数据或纯音乐占位提示。"""
+    s = (text or "").strip()
+    if not s:
+        return True
+    return bool(_CREDIT.match(s) or _META_CREDIT_LINE.match(s) or _INSTRUMENTAL_PLACEHOLDER.search(s))
+
+
 def _clean_leading_rows(rows: list[tuple]) -> list[tuple]:
-    """排序后去掉开头连续的制作信息行，并在仅剩纯音乐占位文本时返回空列表。"""
+    """排序后去掉开头/结尾连续制作信息行，并在仅剩纯音乐占位或元信息时返回空列表。"""
     rows.sort(key=lambda x: x[0])
     i = 0
-    while i < len(rows) and (not rows[i][1] or (rows[i][0] < 40 and _CREDIT.match(rows[i][1]))):
+    while i < len(rows) and (
+        not rows[i][1]
+        or (rows[i][0] < 40 and (_CREDIT.match(rows[i][1]) or _META_CREDIT_LINE.match(rows[i][1])))
+    ):
         i += 1
-    cleaned = rows[i:]
+    j = len(rows)
+    while j > i and (not rows[j - 1][1] or _is_credit_or_placeholder(rows[j - 1][1])):
+        j -= 1
+    cleaned = rows[i:j]
     non_empty = [r[1] for r in cleaned if r[1]]
-    if non_empty and all(_INSTRUMENTAL_PLACEHOLDER.search(s) for s in non_empty):
+    if not non_empty or all(_is_credit_or_placeholder(s) for s in non_empty):
         return []
     return cleaned
 
@@ -412,7 +451,18 @@ class LyricsService(QtCore.QObject):
                 finally:
                     con.close()
                 data = json.loads(payload_str)
-                return Lyrics.from_dict(data) if isinstance(data, dict) else None
+                lyr = Lyrics.from_dict(data) if isinstance(data, dict) else None
+                if lyr is not None:
+                    non_empty = [s for s in lyr.lines if (s or "").strip()]
+                    if not non_empty or all(_is_credit_or_placeholder(s) for s in non_empty):
+                        try:
+                            con = sqlite3.connect(str(db_path), timeout=2.0)
+                            with con:
+                                con.execute("DELETE FROM lyrics_cache WHERE k = ?", (k,))
+                        finally:
+                            con.close()
+                        return None
+                return lyr
             except Exception:  # noqa: BLE001
                 return None
 
@@ -464,6 +514,8 @@ class LyricsService(QtCore.QObject):
                     return lyr
             except (httpx.HTTPError, OSError) as exc:
                 last_net_err = exc
+        if _PURE_TITLE_TAG.search(str(m.get("title") or "")):
+            return None
         if m.get("song_id"):
             order = (self._fetch_netease, self._fetch_kugou, self._fetch_qq, self._fetch_lrclib)
         else:
@@ -472,6 +524,8 @@ class LyricsService(QtCore.QObject):
         for fn in order:
             try:
                 lyr = fn(m)
+            except _PureMusicSignal:
+                return None
             except (httpx.HTTPError, OSError) as exc:
                 last_net_err = exc
                 continue
@@ -627,13 +681,19 @@ class LyricsService(QtCore.QObject):
             r = self._client.get(API + "/song/lyric", params={"id": sid, "lv": 1, "tv": -1})
             r.raise_for_status()
             j = r.json()
-            if not isinstance(j, dict) or j.get("nolyric") or j.get("uncollected"):
+            if not isinstance(j, dict):
+                return None
+            if j.get("nolyric") or j.get("pureMusic"):
+                if m.get("song_id"):
+                    raise _PureMusicSignal()
+                return None
+            if j.get("uncollected"):
                 return None
             lines = parse_lrc((j.get("lrc") or {}).get("lyric", ""))
             trans = parse_lrc((j.get("tlyric") or {}).get("lyric", ""))
             lyr = Lyrics(lines, trans)
             return lyr if lyr else None
-        except (httpx.HTTPError, OSError):
+        except (_PureMusicSignal, httpx.HTTPError, OSError):
             raise
         except Exception:  # noqa: BLE001
             return None
