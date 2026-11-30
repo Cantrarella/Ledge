@@ -302,6 +302,7 @@ def fetch_codex_usage(
                 fetched_at=now_ts,
                 status=AccountStatus.NETWORK_ERROR.value,
                 last_error="无法连接 Codex 额度服务，请检查网络或代理",
+                transport_error=True,
             ),
             None,
         )

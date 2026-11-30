@@ -352,3 +352,10 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 - 清理 `wisland/ui/island.py` 废弃空方法与未启用定时器，并在 `Ledge.spec` 中进一步剔除未链接的 `sherpa-onnx-c/cxx-api.dll`、未使用的 `numpy.random` / `numpy.fft` / `yaml` / `charset_normalizer` / `click` / `setuptools` 及 `.dist-info` / `comtypes/test` 冗余文件。
 - 本地全量回归测试 198/198 通过（含 4 个参数子用例）。
 - 实体多屏、高 DPI 和桌面重绘仍待实机复核。
+
+### 睡眠唤醒后 AI 额度刷新重试（2026-11-30）
+
+- 状态：已实现。睡眠唤醒触发的额度请求遇到网络传输异常时，保留现有快照，8 秒后仅为失败账号补发一次。
+- 成功、限流、凭据失效和服务端 HTTP 错误沿用原处理；手动或定时刷新已接手时取消待执行的补发。
+- 验证：额度服务、设置、网络恢复和模拟睡眠唤醒专项共 45 项通过。完整回归 207 项通过，另有 4 个子测试通过，6 项失败与既有基线一致。真实 Windows 睡眠后联网恢复仍需使用新构建复核。
+- 实现和测试暂未提交。

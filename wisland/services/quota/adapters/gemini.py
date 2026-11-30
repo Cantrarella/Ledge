@@ -320,6 +320,7 @@ def fetch_gemini_usage(
                 fetched_at=now_ts,
                 status=AccountStatus.NETWORK_ERROR.value,
                 last_error="无法连接 Gemini，请检查网络或代理",
+                transport_error=True,
             )
         except Exception:
             return QuotaSnapshot(

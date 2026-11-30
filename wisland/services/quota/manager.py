@@ -44,6 +44,7 @@ from .models import (
 from .providers import get_provider, is_provider_implemented, is_valid_provider
 
 RATE_LIMIT_BACKOFF_S = 60.0
+RESUME_RETRY_DELAY_MS = 8000
 
 
 class QuotaManager(QtCore.QObject):
@@ -77,6 +78,8 @@ class QuotaManager(QtCore.QObject):
         self._accounts: list[QuotaAccount] = []
         self._snapshots: dict[str, QuotaSnapshot] = {}
         self._refreshing_ids: set[str] = set()
+        self._resume_refreshing_ids: set[str] = set()
+        self._resume_retries: dict[str, object] = {}
         self._rate_limit_until: dict[str, float] = {}
         self._active_futures: dict[str, concurrent.futures.Future] = {}
         self._cancel_events: dict[str, threading.Event] = {}
@@ -677,7 +680,7 @@ class QuotaManager(QtCore.QObject):
         self.test_finished.emit(req_id, ok, err, payload)
 
     # ---------------- 刷新逻辑（单账号 & 全部） ----------------
-    def refresh_account(self, account_id: str) -> bool:
+    def refresh_account(self, account_id: str, *, retry_after_resume: bool = False) -> bool:
         """后台刷新指定账号：同一账号不并发发起重复刷新。"""
         if self._stopping:
             return False
@@ -725,6 +728,10 @@ class QuotaManager(QtCore.QObject):
 
         was_empty = len(self._refreshing_ids) == 0
         self._refreshing_ids.add(acc_id)
+        # A newer request makes any scheduled retry for this account redundant.
+        self._resume_retries.pop(acc_id, None)
+        if retry_after_resume:
+            self._resume_refreshing_ids.add(acc_id)
         self.refreshing_changed.emit(acc_id, True)
         if was_empty:
             self.all_refreshing_changed.emit(True)
@@ -859,8 +866,33 @@ class QuotaManager(QtCore.QObject):
                     started += 1
         return started
 
+    def on_system_resume(self):
+        """Refresh active accounts and allow one retry if the network is still offline."""
+        if not self.is_active() or not self._cfg.get("quota.enabled", True):
+            return
+        for acc in list(self._accounts):
+            if acc.enabled and is_provider_implemented(acc.provider) and acc.id not in self._resume_retries:
+                self.refresh_account(acc.id, retry_after_resume=True)
+
+    def _schedule_resume_retry(self, account_id: str):
+        ticket = object()
+        self._resume_retries[account_id] = ticket
+
+        def retry():
+            if self._resume_retries.get(account_id) is not ticket:
+                return
+            self._resume_retries.pop(account_id)
+            if not self.is_active() or not self._cfg.get("quota.enabled", True):
+                return
+            if any(acc.id == account_id and acc.enabled for acc in self._accounts):
+                self.refresh_account(account_id)
+
+        QtCore.QTimer.singleShot(RESUME_RETRY_DELAY_MS, self, retry)
+
     @QtCore.Slot(str, object)
     def _on_refresh_done_main(self, account_id: str, new_snap: QuotaSnapshot):
+        retry_after_resume = account_id in self._resume_refreshing_ids
+        self._resume_refreshing_ids.discard(account_id)
         self._active_futures.pop(f"refresh:{account_id}", None)
         self._refreshing_ids.discard(account_id)
         self.refreshing_changed.emit(account_id, False)
@@ -936,6 +968,8 @@ class QuotaManager(QtCore.QObject):
                 self._save_accounts_to_config()
 
         self._snapshots[account_id] = final_snap
+        if retry_after_resume and new_snap.transport_error and account_id not in self._refreshing_ids:
+            self._schedule_resume_retry(account_id)
         self.snapshot_updated.emit(account_id, copy.deepcopy(final_snap))
         self.account_state_changed.emit(account_id)
 
@@ -997,6 +1031,8 @@ class QuotaManager(QtCore.QObject):
                 pass
         self._active_futures.clear()
         self._refreshing_ids.clear()
+        self._resume_refreshing_ids.clear()
+        self._resume_retries.clear()
         try:
             self._executor.shutdown(wait=False, cancel_futures=True)
         except Exception:

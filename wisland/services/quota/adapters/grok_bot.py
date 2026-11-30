@@ -264,13 +264,14 @@ def fetch_grok_usage(
                     return parse_grok_usage(payload2, account_id=account_id), updated_sess
                 except urllib.error.HTTPError as e2:
                     code = int(getattr(e2, "code", 0) or 0)
-                except Exception:
+                except Exception as exc:
                     return (
                         QuotaSnapshot(
                             account_id=account_id,
                             fetched_at=now_ts,
                             status=AccountStatus.NETWORK_ERROR.value,
                             last_error="无法连接 Grok Bot，请检查网络或代理",
+                            transport_error=isinstance(exc, OSError),
                         ),
                         updated_sess,
                     )
@@ -321,6 +322,7 @@ def fetch_grok_usage(
                 fetched_at=now_ts,
                 status=AccountStatus.NETWORK_ERROR.value,
                 last_error="无法连接 Grok Bot，请检查网络或代理",
+                transport_error=True,
             ),
             updated_sess,
         )

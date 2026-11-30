@@ -121,6 +121,7 @@ def fetch_deepseek_balance(
             fetched_at=now,
             status=AccountStatus.NETWORK_ERROR.value,
             last_error="请求 DeepSeek 接口超时，请检查网络连接",
+            transport_error=True,
         )
     except urllib.error.URLError as exc:
         reason = getattr(exc, "reason", None)
@@ -130,12 +131,14 @@ def fetch_deepseek_balance(
                 fetched_at=now,
                 status=AccountStatus.NETWORK_ERROR.value,
                 last_error="请求 DeepSeek 接口超时，请检查网络连接",
+                transport_error=True,
             )
         return QuotaSnapshot(
             account_id=account_id,
             fetched_at=now,
             status=AccountStatus.NETWORK_ERROR.value,
             last_error="网络连接断开或无法访问 DeepSeek 服务器",
+            transport_error=True,
         )
     except OSError:
         return QuotaSnapshot(
@@ -143,6 +146,7 @@ def fetch_deepseek_balance(
             fetched_at=now,
             status=AccountStatus.NETWORK_ERROR.value,
             last_error="网络连接断开或无法访问 DeepSeek 服务器",
+            transport_error=True,
         )
 
     if len(raw_bytes) > MAX_RESPONSE_BYTES:

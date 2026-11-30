@@ -183,6 +183,7 @@ class QuotaSnapshot:
     plan_name: str = ""
     last_error: str = ""
     raw_stale: bool = False
+    transport_error: bool = field(default=False, repr=False, compare=False)  # Per request, never cached.
 
     def has_valid_data(self) -> bool:
         return bool(self.balances or self.windows or self.credits is not None)

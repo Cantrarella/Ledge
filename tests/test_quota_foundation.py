@@ -256,6 +256,91 @@ def test_03_manager_creds_dedupe_stale_concurrency_and_lifecycle(qt_app, tmp_pat
     assert not mgr._auto_timer.isActive()
 
 
+@pytest.mark.parametrize(
+    ("first", "second", "action", "expected_calls"),
+    [
+        ("offline", "ok", "duplicate_wake", 2),
+        ("offline", "offline", None, 2),
+        ("timeout", "ok", None, 2),
+        ("ok", "ok", None, 1),
+        ("401", "ok", None, 1),
+        ("429", "ok", None, 1),
+        ("503", "ok", None, 1),
+        ("offline", "ok", "manual_only", 1),
+        ("offline", "ok", "manual_refresh", 2),
+        ("offline", "ok", "disable", 1),
+        ("offline", "ok", "remove", 1),
+        ("offline", "ok", "stop", 1),
+    ],
+)
+def test_quota_resume_retries_transport_failure_once(
+    qt_app, tmp_path, monkeypatch, first, second, action, expected_calls,
+):
+    from wisland.services.quota import manager as manager_module
+
+    monkeypatch.setattr(manager_module, "RESUME_RETRY_DELAY_MS", 200, raising=False)
+    config = Config(path=tmp_path / "config.json")
+    credentials = InMemoryQuotaCredentialStore()
+    account = QuotaAccount(provider="deepseek", alias="Resume test")
+    config.set("quota.accounts", [account.to_config_dict()])
+    credentials.save_secret(account.credential_key, account.id, "synthetic")
+    cache = LocalQuotaCache(cache_path=tmp_path / "quota_cache.json")
+    cache.put(QuotaSnapshot(account_id=account.id, credits=42), flush=True)
+    calls = []
+    response = b'{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"10"}]}'
+
+    def opener(req, timeout=10):
+        outcome = (first, second)[min(len(calls), 1)]
+        calls.append(time.monotonic())
+        if outcome == "offline":
+            raise urllib.error.URLError("offline")
+        if outcome == "timeout":
+            raise TimeoutError()
+        if outcome != "ok":
+            raise urllib.error.HTTPError(req.full_url, int(outcome), "test", {}, None)
+        return _FakeResp(200, response)
+
+    manager = QuotaManager(config_obj=config, cred_store=credentials, cache=cache, http_opener=opener)
+    snapshots = []
+    manager.snapshot_updated.connect(lambda account_id, snapshot: snapshots.append(snapshot))
+    try:
+        if action == "manual_only":
+            assert manager.refresh_account(account.id)
+        else:
+            # Enable the manager without a startup request, then deliver a wake event.
+            config.set("quota.enabled", False)
+            manager.start()
+            config.set("quota.enabled", True)
+            manager.on_system_resume()
+        assert _wait_until(qt_app, lambda: len(snapshots) == 1)
+        if first in ("offline", "timeout"):
+            assert snapshots[0].status == AccountStatus.STALE.value
+            assert snapshots[0].credits == 42
+        assert len(calls) == 1
+
+        if action == "duplicate_wake":
+            manager.on_system_resume()
+        elif action == "manual_refresh":
+            assert manager.refresh_account(account.id)
+        elif action == "disable":
+            config.set("quota.enabled", False)
+        elif action == "remove":
+            manager.remove_account_after_commit(account.id, account.credential_key)
+        elif action == "stop":
+            manager.stop()
+
+        if expected_calls == 2:
+            assert _wait_until(qt_app, lambda: len(snapshots) >= 2)
+            expected_status = AccountStatus.OK if second == "ok" else AccountStatus.STALE
+            assert snapshots[-1].status == expected_status.value
+            if action != "manual_refresh":
+                assert calls[1] - calls[0] >= 0.15
+        assert not _wait_until(qt_app, lambda: len(calls) > expected_calls, timeout_s=0.45)
+        assert len(calls) == expected_calls
+    finally:
+        manager.stop()
+
+
 def test_workbuddy_adapter_parse_errors_refresh_and_local_connect(tmp_path):
     from wisland.services.quota.adapters.workbuddy import (
         connect_workbuddy_interactive,

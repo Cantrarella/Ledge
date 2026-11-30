@@ -179,7 +179,7 @@ def _http_json(
                 return code, None, "network"
         return code, None, "network"
     except (urllib.error.URLError, TimeoutError, OSError):
-        return 0, None, "network"
+        return 0, None, "transport"
     except Exception:
         return 0, None, "network"
 
@@ -365,6 +365,7 @@ def _map_http_error_snapshot(account_id: str, code: int, err_kind: str) -> Quota
         fetched_at=now_ts,
         status=AccountStatus.NETWORK_ERROR.value,
         last_error=msg,
+        transport_error=err_kind == "transport",
     )
 
 
@@ -553,7 +554,7 @@ def connect_workbuddy_interactive(
             headers={"X-No-Authorization": "true"},
             http_opener=http_opener,
         )
-        if p_err == "network":
+        if p_err in ("network", "transport"):
             continue
         if p_err or not isinstance(p_data, dict):
             return False, f"WorkBuddy 登录请求已失效 ({p_code or p_err})", "", None, None

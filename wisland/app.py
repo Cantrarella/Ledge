@@ -482,8 +482,7 @@ def main():
         except Exception:
             pass
         try:
-            if ctx.quota.is_active():
-                ctx.quota.refresh_all()
+            ctx.quota.on_system_resume()
         except Exception:
             pass
         try:
