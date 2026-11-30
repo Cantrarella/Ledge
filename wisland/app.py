@@ -587,22 +587,27 @@ def main():
     def build_menu(menu: QtWidgets.QMenu):
         populate_tray_menu(menu, island, open_settings, app.quit)
 
-    def show_menu(pos):
+    def _focus_menu(menu: QtWidgets.QMenu):
         import ctypes
         from ctypes import wintypes
+        try:
+            hwnd = int(menu.winId())
+            if hwnd:
+                u32 = ctypes.WinDLL("user32", use_last_error=True)
+                u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+                u32.SetForegroundWindow.restype = wintypes.BOOL
+                u32.SetForegroundWindow(hwnd)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def show_menu(pos):
         m = QtWidgets.QMenu()
         build_menu(m)
         island.locks.add("menu")
         m.aboutToHide.connect(lambda: island.locks.discard("menu"))
         m.aboutToHide.connect(m.deleteLater)
         m.popup(pos)
-        try:
-            u32 = ctypes.WinDLL("user32", use_last_error=True)
-            u32.SetForegroundWindow.argtypes = [wintypes.HWND]
-            u32.SetForegroundWindow.restype = wintypes.BOOL
-            u32.SetForegroundWindow(int(m.winId()))
-        except Exception:  # noqa: BLE001
-            pass
+        _focus_menu(m)
         m.activateWindow()
         m.setFocus(QtCore.Qt.FocusReason.PopupFocusReason)
     island.menu_requested.connect(show_menu)
@@ -622,10 +627,12 @@ def main():
     else:
         app_icon = QtGui.QIcon(glyph_pixmap(G.APPS, 32, QtGui.QColor("#4f8cff")))
     app.setWindowIcon(app_icon)
+    from .ui.pages.system import _close_on_outside_click
     tray = QtWidgets.QSystemTrayIcon(app_icon, app)
     tray.setToolTip(TRAY_TOOLTIP)
     tmenu = QtWidgets.QMenu()
-    tmenu.aboutToShow.connect(lambda: build_menu(tmenu))
+    _close_on_outside_click(tmenu)
+    tmenu.aboutToShow.connect(lambda: (build_menu(tmenu), QtCore.QTimer.singleShot(0, lambda: _focus_menu(tmenu))))
     tray.setContextMenu(tmenu)
     tray.activated.connect(lambda r: island.toggle() if r == QtWidgets.QSystemTrayIcon.ActivationReason.Trigger else None)
     tray.show()

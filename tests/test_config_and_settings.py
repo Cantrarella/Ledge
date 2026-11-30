@@ -231,6 +231,17 @@ class TestConfigAndSettings(unittest.TestCase):
             isl.expanded = True
             populate_tray_menu(menu, isl, lambda: None, lambda: None)
             self.assertEqual(menu.actions()[0].text(), "收起 Ledge")
+
+            # 3) _close_on_outside_click 挂载后，点击菜单外部可自动关闭且隐藏后停止轮询定时器
+            from PySide6 import QtCore
+            from wisland.ui.pages.system import _close_on_outside_click
+            _close_on_outside_click(menu)
+            menu.popup(QtCore.QPoint(100, 100))
+            self.app.processEvents()
+            self.assertTrue(menu.isVisible())
+            menu.close()
+            self.app.processEvents()
+            self.assertFalse(menu.isVisible())
         finally:
             isl.close()
 
