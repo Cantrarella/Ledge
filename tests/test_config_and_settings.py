@@ -707,12 +707,14 @@ class TestConfigAndSettings(unittest.TestCase):
         fired: list[tuple[str, str, str]] = []
         health.reminder_triggered.connect(lambda k, t, s: fired.append((k, t, s)))
 
+        orig_sit_on_3 = cfg.get("life.sit_remind")
         orig_lunch = cfg.get("life.lunch_rest")
         orig_ls = cfg.get("life.lunch_start")
         orig_le = cfg.get("life.lunch_end")
         orig_sh = cfg.get("life.remind_start_hour")
         orig_eh = cfg.get("life.remind_end_hour")
         try:
+            cfg.set("life.sit_remind", True, save=False)
             cfg.set("life.lunch_rest", True, save=False)
             cfg.set("life.lunch_start", "12:00", save=False)
             cfg.set("life.lunch_end", "13:30", save=False)
@@ -747,6 +749,7 @@ class TestConfigAndSettings(unittest.TestCase):
             health.tick(dt.datetime(today_d.year, today_d.month, today_d.day, 15, 0), now_mono=base_mono + 8000, check_lock=False)
             self.assertNotIn("water", [k for k, _, _ in fired])
         finally:
+            cfg.set("life.sit_remind", orig_sit_on_3, save=False)
             cfg.set("life.lunch_rest", orig_lunch, save=False)
             cfg.set("life.lunch_start", orig_ls, save=False)
             cfg.set("life.lunch_end", orig_le, save=False)
@@ -775,13 +778,21 @@ class TestConfigAndSettings(unittest.TestCase):
         lp.switch_view("sit", animate=False)
         self.assertEqual(lp.tabs.current_key(), "sit")
         self.assertEqual((lp.title_w._head, lp.title_w._tail), ("久坐", "提醒"))
-        # 关闭久坐提醒时显示“久坐提醒已关闭”
+        # 关闭久坐提醒时显示“--”与“久坐提醒已关闭”，且停止计时与进度
         orig_sit_on = cfg.get("life.sit_remind")
-        cfg.set("life.sit_remind", False, save=False)
-        lp.sit_view.refresh()
-        self.assertEqual(lp.sit_view.lbl_sub.text(), "久坐提醒已关闭")
-        self.assertEqual(lp.sit_view.lbl_unit.text(), "分钟")
-        cfg.set("life.sit_remind", orig_sit_on, save=False)
+        try:
+            cfg.set("life.sit_remind", False, save=False)
+            health.set_sit_remind_enabled(False)
+            health.tick(dt.datetime(2026, 11, 18, 15, 0), now_mono=base_mono + 12000, check_lock=False)
+            self.assertEqual(health.sat_minutes(base_mono + 18000), 0)
+            self.assertEqual(health.sit_progress(base_mono + 18000), 0.0)
+            lp.sit_view.refresh()
+            self.assertEqual(lp.sit_view.lbl_sub.text(), "久坐提醒已关闭")
+            self.assertEqual(lp.sit_view.lbl_hero.text(), "--")
+            self.assertEqual(lp.sit_view.lbl_unit.text(), "")
+            self.assertEqual(lp.sit_view.prog_bar.frac, 0.0)
+        finally:
+            cfg.set("life.sit_remind", orig_sit_on, save=False)
         lp.close()
 
     def test_16_life_tools_polish_and_wheel_rule(self):

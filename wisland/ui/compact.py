@@ -1016,7 +1016,6 @@ class CompactView:
             "clock_w": clock_w,
             "weather_w": weather_w,
             "gap": gap,
-            "dot_pos": QtCore.QPointF(group_left + clock_w + gap * 0.44, r.center().y()),
             "content_total": content_total,
             "group_left": group_left,
             "clock_rect": clock_rect,
@@ -1040,13 +1039,7 @@ class CompactView:
         paint_clock(p, m["clock_rect"], m["txt"], self.clock_style, palette, dark=theme.dark, alpha=a)
 
         if m["has_weather"]:
-            dot_col, icon_col, temp_col = resolve_weather_colors(self.clock_color, theme, palette, alpha=a)
-            p.save()
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(dot_col)
-            p.drawEllipse(m["dot_pos"], 1.1, 1.1)
-            p.restore()
-
+            _dot_col, icon_col, temp_col = resolve_weather_colors(self.clock_color, theme, palette, alpha=a)
             kind = infer_weather_kind(m.get("icon_code", ""), m.get("glyph", ""))
             paint_weather_icon(p, m["icon_rect"], kind, icon_col)
             paint_temperature(p, m["temp_rect"], m["temp"], self.clock_style, temp_col)

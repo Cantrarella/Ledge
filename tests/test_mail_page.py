@@ -1051,3 +1051,36 @@ def test_09_mail_scroll_clean_and_collapse_returns_to_list(qt_app, tmp_path):
         isl.close()
         mgr.shutdown()
 
+
+def test_mail_detail_body_wheel_scrolls_incrementally(qt_app):
+    """邮件详情正文滚轮单格滚动应按行递进，不能一次直接跳到底部。"""
+    from PySide6 import QtCore, QtGui
+    from wisland.ui.pages.mail import _ReadOnlyBodyEdit
+
+    edit = _ReadOnlyBodyEdit()
+    edit.resize(380, 110)
+    edit.setPlainText("\n".join(f"Line {i}" for i in range(60)))
+    edit.show()
+    qt_app.processEvents()
+    try:
+        sb = edit.verticalScrollBar()
+        assert sb.maximum() > 10
+        assert sb.value() == 0
+
+        ev = QtGui.QWheelEvent(
+            QtCore.QPointF(100, 50),
+            QtCore.QPointF(100, 50),
+            QtCore.QPoint(0, 0),
+            QtCore.QPoint(0, -120),
+            QtCore.Qt.MouseButton.NoButton,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+            QtCore.Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        edit.wheelEvent(ev)
+        qt_app.processEvents()
+        assert ev.isAccepted()
+        assert 0 < sb.value() < sb.maximum()
+    finally:
+        edit.close()
+

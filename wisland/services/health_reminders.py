@@ -74,6 +74,8 @@ class HealthReminderService(QtCore.QObject):
         if on:
             self.stood_up(silent=True)
         else:
+            self.sit_start_ts = time.monotonic()
+            self.sit_last_alert_ts = None
             self.sit_overdue = False
         self.state_changed.emit()
 
@@ -118,16 +120,22 @@ class HealthReminderService(QtCore.QObject):
             self.state_changed.emit()
 
     def sat_minutes(self, now_mono: float | None = None) -> int:
+        if not self.sit_remind_enabled():
+            return 0
         cur = time.monotonic() if now_mono is None else now_mono
         return max(0, int((cur - self.sit_start_ts) // 60))
 
     def sit_remaining_minutes(self, now_mono: float | None = None) -> int:
+        if not self.sit_remind_enabled():
+            return 0
         cur = time.monotonic() if now_mono is None else now_mono
         due = self.sit_start_ts + self.sit_interval_min() * 60.0
         rem = max(0.0, due - cur)
         return int((rem + 59.999) // 60) if rem > 0 else 0
 
     def sit_progress(self, now_mono: float | None = None) -> float:
+        if not self.sit_remind_enabled():
+            return 0.0
         cur = time.monotonic() if now_mono is None else now_mono
         goal_s = max(60.0, self.sit_interval_min() * 60.0)
         return min(1.0, max(0.0, (cur - self.sit_start_ts) / goal_s))
@@ -181,7 +189,11 @@ class HealthReminderService(QtCore.QObject):
                 self.reminder_triggered.emit("water", "该喝水啦", f"每次 {self.water.serving_ml()} ml · 今日已喝 {self.water.drunk_ml} ml")
 
         # 4) 久坐定时提醒（已开启、在时段内、非午休）
-        if self.sit_remind_enabled() and in_win and not lunch:
+        if not self.sit_remind_enabled():
+            self.sit_start_ts = cur
+            self.sit_last_alert_ts = None
+            self.sit_overdue = False
+        elif in_win and not lunch:
             interval_s = self.sit_interval_min() * 60.0
             if cur - self.sit_start_ts >= interval_s:
                 self.sit_overdue = True

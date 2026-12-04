@@ -2715,3 +2715,24 @@ def test_11_snap_switches_idle_33ms_timer_to_16ms():
         cfg.set("island.pos", orig_pos, save=False)
         cfg.save()
         isl.close()
+
+
+def test_compact_idle_weather_has_no_separator_dot(qt_app):
+    """收起态时间与天气之间不绘制分隔小圆点。"""
+    from wisland.ui.compact import CompactView
+
+    cv = CompactView()
+    cv.clock_style = "segment"
+    cv.weather = ("多云", "26°", None, "101")
+    cv.show_weather = True
+    m = cv._idle_layout_metrics(QtCore.QRectF(0, 0, 200, 36))
+    assert m["has_weather"] is True
+    assert "dot_pos" not in m
+
+    pix = QtGui.QPixmap(200, 36)
+    pix.fill(QtCore.Qt.GlobalColor.transparent)
+    p = QtGui.QPainter(pix)
+    try:
+        cv._paint_idle(p, QtCore.QRectF(0, 0, 200, 36), 1.0)
+    finally:
+        p.end()

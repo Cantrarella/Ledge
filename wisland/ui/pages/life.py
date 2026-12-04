@@ -477,9 +477,9 @@ class _HealthView(QtWidgets.QWidget):
             overdue = on and in_win and not lunch and (health.sit_overdue or left == 0)
 
             if not on:
-                self.lbl_hero.setText(f"{sat}")
+                self.lbl_hero.setText("--")
                 self.lbl_hero.set_color(None)
-                self.lbl_unit.setText("分钟")
+                self.lbl_unit.setText("")
                 sub_txt = "久坐提醒已关闭"
                 bar_col = COLOR_MUTED_GRAY
                 active_visual = False
@@ -514,7 +514,7 @@ class _HealthView(QtWidgets.QWidget):
 
             self.lbl_sub.setText(sub_txt)
             self.lbl_sub.setToolTip(sub_txt)
-            frac = health.sit_progress() if on else min(1.0, sat / max(1, health.sit_interval_min()))
+            frac = health.sit_progress() if on else 0.0
             self.prog_bar.set_value(frac, bar_col)
             ring_lbl = "已关闭" if not on else ("时段外" if not active_visual else ("动一动" if overdue else "坐着"))
             self.ring.set_state(frac, "", ring_lbl, active=active_visual, overdue=overdue)

@@ -557,12 +557,7 @@ class _ReadOnlyBodyEdit(QtWidgets.QPlainTextEdit):
         )
 
     def wheelEvent(self, e):
-        sb = self.verticalScrollBar()
-        delta = e.pixelDelta().y()
-        if delta == 0 and e.angleDelta().y():
-            delta = int(round(e.angleDelta().y() * 0.45))
-        if delta and sb.maximum() > sb.minimum():
-            sb.setValue(max(sb.minimum(), min(sb.maximum(), sb.value() - delta)))
+        super().wheelEvent(e)
         e.accept()
 
 
