@@ -360,13 +360,14 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 - 验证：额度服务、设置、网络恢复和模拟睡眠唤醒专项共 45 项通过。完整回归 207 项通过，另有 4 个子测试通过，6 项失败与既有基线一致。真实 Windows 睡眠后联网恢复仍需使用新构建复核。
 - 实现和测试暂未提交。
 
-### 邮件详情滚轮、久坐关闭态与收起态细节修复（2026-12-04）
+### 邮件详情滚轮、久坐关闭态与收起态细节修复（v1.0.14，2026-12-04）
 
 - 状态：完成
 - 修复内容：
   1. 邮件详情正文 `_ReadOnlyBodyEdit.wheelEvent` 改用 `super().wheelEvent(e); e.accept()`，修复按行滚动的 `QPlainTextEdit` 被按像素乘数一次跳到底部的问题。
   2. `HealthReminderService` 在关闭久坐提醒后停止计时累积（`sat_minutes()` 返回 `0`，`sit_progress()` 返回 `0.0`），`LifePage` 关闭态显示 `--`、清空单位并归零进度条。
   3. 移除 `CompactView` 收起态时间与天气之间的分隔小圆点（`dot_pos`）。
+  4. 版本号由 `1.0.13` 升级至 `1.0.14`。
 - 测试：`tests/test_mail_page.py`、`tests/test_weather_and_compact.py`、`tests/test_config_and_settings.py` 共 47 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
 - 已知风险：无新增风险。
-- 下一阶段：推送 `main` 并通过 `scripts/build.ps1` 重建便携包/安装包。
+- 下一阶段：发布 `v1.0.14` 便携包与安装版。
