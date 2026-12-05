@@ -379,6 +379,7 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
   1. `wisland/ui/island.py`：`nativeEvent` 中的 `WM_HOTKEY`、`WM_POWERBROADCAST`、`WM_DEVICECHANGE`、`WM_DISPLAYCHANGE`、`WM_DPICHANGED` 与 `HSHELL_FLASH` 全部改用 `QtCore.QTimer.singleShot(0, ...)` 异步脱钩，避免在输入同步消息上下文中触发 `0x8001010d` (`RPC_E_CANTCALLOUT_ININPUTSYNCCALL`)。
   2. `wisland/ui/glass.py`、`wisland/ui/island.py`：新增 `Backdrop.pause()`，在全屏隐藏（`_fs_hidden`）、窗口不可见或实体纯黑非自动皮肤时暂停后台 GDI 截屏唤醒，降低长期驻留能耗。
   3. `wisland/core/diagnostics.py`：`setup_crash_logging()` 启动时自动将历史 `crash-2*.log` 清理至最多 5 份，并移除已废弃的旧版单文件 `crash-native.log`。
-- 测试：`tests/test_idle_pause_and_diagnostics.py`、`tests/test_island_modules.py`、`tests/test_release_matrix.py` 共 14 passed；`compileall` 与 `git diff --check` 通过。
+  4. `wisland/app.py`、`wisland/services/health_reminders.py`：将 `ctx.battery` 与 `ctx.health` 接入 `sync_page_services` 热启停控制，关闭对应页面/开关时立即停用，重新开启时异步恢复并重置久坐起始单调时钟。
+- 测试：`tests/test_idle_pause_and_diagnostics.py`、`tests/test_island_modules.py`、`tests/test_release_matrix.py` 共 14 passed；`tests/test_battery.py` 与 `tests/test_config_and_settings.py` 共 38 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
 - 已知风险：当前运行中的 `C:\Users\User\AppData\Local\Programs\Ledge\Ledge.exe` 仍为旧构建，需重新打包并更新安装目录后，观察实机是否仍触发 `0x8001010d`。
 - 下一阶段：按需重新打包并更新安装版。

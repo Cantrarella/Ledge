@@ -59,6 +59,7 @@ class HealthReminderService(QtCore.QObject):
 
     def start(self):
         if not self._timer.isActive():
+            self._last_tick_mono = time.monotonic()
             self._timer.start()
 
     def stop(self):

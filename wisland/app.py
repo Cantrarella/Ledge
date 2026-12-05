@@ -512,6 +512,10 @@ def main():
         weather_active = bool(vis.get("weather", True)) or bool(cfg.get("island.compact_weather", True))
         quota_active = bool(vis.get("quota", True))
         tools_active = bool(vis.get("tools", True))
+        battery_active = bool(vis.get("battery", True)) and bool(cfg.get("battery.enabled", True))
+        health_active = bool(vis.get("life", True)) and (
+            bool(cfg.get("life.water_remind", True)) or bool(cfg.get("life.sit_remind", True))
+        )
 
         if initial_start:
             ctx.quota._page_active = quota_active
@@ -523,6 +527,19 @@ def main():
         else:
             ctx.weather.set_active(weather_active)
             ctx.quota.set_active(quota_active)
+
+        if battery_active:
+            if not getattr(ctx.battery, "_started", False):
+                ctx.battery.start()
+            elif not initial_start:
+                ctx.battery.apply_config()
+        else:
+            ctx.battery.stop()
+
+        if health_active:
+            ctx.health.start()
+        else:
+            ctx.health.stop()
 
         if tools_active and cfg.get("tools.clipboard_enabled", True):
             ctx.clipboard.start()
@@ -668,7 +685,7 @@ def main():
     # ---------------- 启动 ----------------
     island.show()
     for s in (ctx.media, ctx.audio, ctx.windows, ctx.notify,
-              ctx.mail_monitor, ctx.battery, ctx.health):
+              ctx.mail_monitor):
         try:
             if hasattr(s, "start"):
                 s.start()
