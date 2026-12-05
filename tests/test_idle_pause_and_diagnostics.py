@@ -141,8 +141,22 @@ def test_per_process_native_fault_log_has_header_and_prunes(tmp_path: Path):
             os.utime(p, (1000 + i, 1000 + i))
             fault_files.append(p)
 
+        # 预置 7 份旧 Python 崩溃日志与 1 份旧版单文件 crash-native.log，启动时应分别清理至 5 份与移除旧单文件
+        legacy_native = tmp_path / "crash-native.log"
+        legacy_native.write_text("legacy native fault", encoding="utf-8")
+        py_crashes = []
+        for i in range(7):
+            cp = tmp_path / f"crash-2026110{i}-00000{i}.log"
+            cp.write_text(f"py crash {i}", encoding="utf-8")
+            os.utime(cp, (1000 + i, 1000 + i))
+            py_crashes.append(cp)
+
         log_path = tmp_path / "wisland.log"
         diagnostics.setup_crash_logging(tmp_path, log_path)
+        assert not legacy_native.exists()
+        assert sum(1 for cp in py_crashes if cp.is_file()) == 5
+        assert not py_crashes[0].exists() and not py_crashes[1].exists()
+        assert all(cp.is_file() for cp in py_crashes[2:])
         fp_path = diagnostics._CRASH_STATE["fault_path"]
         assert isinstance(fp_path, Path) and fp_path.is_file()
         assert f"-{os.getpid()}.log" in fp_path.name

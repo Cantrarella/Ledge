@@ -293,17 +293,20 @@ def test_02_dpi_multimonitor_hotplug_dock_edges_and_wake(qt_app):
         msg.message = WM_POWERBROADCAST
         msg.wParam = PBT_APMRESUMEAUTOMATIC
         isl.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+        qt_app.processEvents()
         assert woke["count"] == 1
         assert (time.perf_counter() - isl._last) < 1.0  # 帧时钟已重置，不会产生弹簧巨幅跳变
 
         msg.wParam = PBT_APMRESUMESUSPEND
         isl.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+        qt_app.processEvents()
         assert woke["count"] == 2
 
         for wm in (WM_DISPLAYCHANGE, WM_DPICHANGED):
             msg.message = wm
             msg.wParam = 0
             isl.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg))
+        qt_app.processEvents()
         assert isl.scr is not None
     finally:
         cfg.set("island.edge", orig_edge, save=False)

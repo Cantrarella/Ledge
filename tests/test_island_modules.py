@@ -78,6 +78,10 @@ def test_backdrop_thread_blocks_when_want_is_none(monkeypatch):
     bd._run()
     assert wait_timeouts == [None]
 
+    bd._want = (None, (0, 0, 10, 10))
+    bd.pause()
+    assert bd._want is None
+
 
 def test_expanded_spotlight_and_constellation_all_skins():
     from PySide6 import QtCore, QtGui, QtWidgets

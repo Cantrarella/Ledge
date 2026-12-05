@@ -1629,10 +1629,14 @@ class Island(QtWidgets.QWidget):
         lay.addWidget(self.nav)
 
     def _request_backdrop(self):
+        if self._fs_hidden or not self.isVisible():
+            self.backdrop.pause()
+            return
         # 经典纯黑实体皮肤（非 auto）不需要毛玻璃截图与亮度采样，直接跳过并释放旧帧
         if theme.solid and theme.mode != "auto":
             self._bd_prev = None
             self._bd_shown = None
+            self.backdrop.pause()
             return
         moving = self.mode != "anchored" or not (self.sw.rest and self.sh.rest)
         if self.mode == "anchored":
@@ -2551,26 +2555,35 @@ class Island(QtWidgets.QWidget):
             if msg.message == WM_HOTKEY:
                 name = self._registered_hotkeys.get(int(msg.wParam))
                 if name:
-                    self.hotkey.emit(name)
+                    # 异步脱钩：避免在输入同步消息上下文中触发跨套间 COM/UI 调用 (0x8001010d)
+                    QtCore.QTimer.singleShot(0, lambda n=name: self.hotkey.emit(n))
                     return True, 0
             elif msg.message == WM_POWERBROADCAST:
                 if int(msg.wParam) in (PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC):
                     self._last = time.perf_counter()
-                    self._on_screens_changed()
-                    self._schedule_minute_tick()
-                    self._kick()
-                    QtCore.QTimer.singleShot(0, self.ensure_topmost)
-                    self.resumed_from_sleep.emit()
+
+                    def _on_resume():
+                        self._on_screens_changed()
+                        self._schedule_minute_tick()
+                        self._kick()
+                        self.ensure_topmost()
+                        self.resumed_from_sleep.emit()
+
+                    QtCore.QTimer.singleShot(0, _on_resume)
             elif msg.message == WM_DEVICECHANGE:
                 if int(msg.wParam) == DBT_DEVNODES_CHANGED:
-                    self.device_changed.emit()
+                    QtCore.QTimer.singleShot(0, self.device_changed.emit)
             elif msg.message in (WM_DISPLAYCHANGE, WM_DPICHANGED):
-                self._on_screens_changed()
-                QtCore.QTimer.singleShot(0, self.ensure_topmost)
+                def _on_display_change():
+                    self._on_screens_changed()
+                    self.ensure_topmost()
+
+                QtCore.QTimer.singleShot(0, _on_display_change)
             elif self._shell_msg and msg.message == self._shell_msg:
                 wp = int(msg.wParam)
                 if wp == HSHELL_FLASH:
-                    self.flash.emit(int(msg.lParam or 0))
+                    hwnd = int(msg.lParam or 0)
+                    QtCore.QTimer.singleShot(0, lambda h=hwnd: self.flash.emit(h))
                 elif wp in (HSHELL_WINDOWACTIVATED, HSHELL_RUDEAPPACTIVATED):
                     QtCore.QTimer.singleShot(0, self._on_foreground_activated)
         except Exception:  # noqa: BLE001
@@ -2583,6 +2596,7 @@ class Island(QtWidgets.QWidget):
         self._fs_hidden = hidden
         if hidden:
             self.collapse(force=True)
+            self.backdrop.pause()
             self.hide()
         else:
             self.show()

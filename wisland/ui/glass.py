@@ -136,6 +136,11 @@ class Backdrop(QtCore.QObject):
         self._stop = True
         self._wake.set()
 
+    def pause(self):
+        """暂停后台截屏，直到下次 request() 重新唤醒。"""
+        with self._lock:
+            self._want = None
+
     def request(self, screen: QtGui.QScreen, grect: QtCore.QRect, interval: float, urgent: bool = False):
         """grect：需要覆盖的全局逻辑区域；interval：期望的刷新间隔（秒）。"""
         sg = screen.geometry()

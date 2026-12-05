@@ -114,8 +114,11 @@ def _has_native_fault_payload(path: Path) -> bool:
 
 
 def _prune_old_native_crashes(data_dir: Path, keep: int = 5) -> None:
-    """仅对包含真实故障内容的日志执行最近 keep 份淘汰；活跃进程的空占位文件不占用名额。"""
+    """仅对包含真实故障内容的日志执行最近 keep 份淘汰；活跃进程的空占位文件不占用名额，并清理旧版单文件日志。"""
     try:
+        legacy_native = data_dir / "crash-native.log"
+        if legacy_native.is_file():
+            legacy_native.unlink(missing_ok=True)
         fault_files = sorted(
             (p for p in data_dir.glob("crash-native-*.log") if _has_native_fault_payload(p)),
             key=lambda p: p.stat().st_mtime,
@@ -161,6 +164,7 @@ def setup_crash_logging(data_dir: Path, log_path: Path) -> None:
     _CRASH_STATE["installed"] = True
 
     try:
+        _prune_old_crashes(data_dir, keep=5)
         _prune_old_native_crashes(data_dir, keep=5)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         pid = os.getpid()
