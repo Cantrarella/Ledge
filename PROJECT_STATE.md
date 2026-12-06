@@ -403,5 +403,15 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
   1. `wisland/ui/settings_window.py`：`open_instance()` 仅在窗口已关闭（`not isVisible()`）时调用 `reload_draft_from_config()`，窗口仍打开或最小化时保留控件值、草稿与未保存标记并正常恢复置前与跳转；`hideEvent()` 排除最小化误触发；抽取 `_confirm_discard_if_dirty()` 与 `_discard_changes()` 让标题栏 `×`、`Esc` 和底部「取消」共用同一丢弃逻辑，使放弃后草稿/基线/已构建控件恢复一致并可正常空闲回收，同时保持未构建页面的懒加载状态。
   2. `tests/test_config_and_settings.py`：新增 `SettingsLifecycleAndDiscardTests`（4 项回归测试）。
 - 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_quota_settings.py` + `tests/test_branding_ledge.py` 共 49 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
-- 已知风险：受当前工具非交互式 WindowStation 环境限制，Windows 物理桌面鼠标点击标题栏 `×` 与跨应用遮挡实测待人工桌面复核。
-- 下一阶段：物理桌面复核后按需打包更新。
+- 已知风险：无新增风险；实机验收已通过，版本号升级至 `v1.0.15`。
+- 下一阶段：发布 `v1.0.15` 安装包与便携包并更新本机安装版。
+
+### v1.0.15 最小化关闭回收、焦点重置与发版（2026-12-06）
+
+- 状态：完成
+- 修改内容：
+  1. `wisland/ui/settings_window.py`：移除 `hideEvent` 中的回收定时启动，改为在 `closeEvent` 接受关闭（`e.isAccepted()`）后启动 `_idle_release_timer`，修复最小化后不恢复直接关闭无法释放单实例的问题；`open_instance()` 在关闭重开（`not was_open`）时清除子输入控件残留焦点，避免自动聚焦到上次编辑过的输入框。
+  2. `wisland/core/branding.py`、`build/version_info.txt`：版本号由 `1.0.14` 升级至 `1.0.15`。
+  3. `tests/test_config_and_settings.py`：补充单纯最小化保留、最小化后直接关闭回收与关闭重开清除焦点的回归断言。
+- 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` + `tests/test_release_readiness.py` 验证通过；Windows 桌面实机验收通过。
+- 下一阶段：持续观察日常运行表现。

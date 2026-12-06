@@ -1576,11 +1576,13 @@ class SettingsLifecycleAndDiscardTests(unittest.TestCase):
                 self.assertFalse(win.isVisible())
 
                 # 窗口已关闭但尚未回收期间，外部更新生效配置
+                win.leaf_pages[0].sp_spotlight_radius.setFocus()
                 c.set("island.spotlight_radius", 210, save=True)
                 win2 = SettingsWindow.open_instance(ctx=None, category="general")
                 self.app.processEvents()
                 self.assertIs(win2, win)
                 self.assertEqual(win.leaf_pages[0].sp_spotlight_radius.value(), 210)
+                self.assertFalse(win.leaf_pages[0].sp_spotlight_radius.hasFocus())
                 self.assertFalse(win.is_dirty())
             finally:
                 self._cleanup_window(sw_mod, orig_cfg, orig_inst)
@@ -1636,6 +1638,33 @@ class SettingsLifecycleAndDiscardTests(unittest.TestCase):
                 self.assertEqual(Config(path=c.path).get("island.spotlight_radius"), 225)
                 self.assertFalse(win.is_dirty())
                 win.close()
+                QtTest.QTest.qWait(80)
+                self.app.processEvents()
+                self.assertIsNone(SettingsWindow._instance)
+
+                # 4) 单纯最小化保留草稿与实例；最小化后不恢复直接关闭应隐藏并在回收时限内释放单实例
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                win._idle_release_ms = 30
+                self.app.processEvents()
+                gen_pg = win.leaf_pages[0]
+                gen_pg.sp_spotlight_radius.setValue(205)
+                win.showMinimized()
+                self.app.processEvents()
+                QtTest.QTest.qWait(80)
+                self.app.processEvents()
+                self.assertIs(SettingsWindow._instance, win)
+                self.assertEqual(gen_pg.sp_spotlight_radius.value(), 205)
+                self.assertTrue(win.is_dirty())
+
+                with patch.object(ConfirmDialog, "ask", return_value=True) as mock_ask:
+                    ev = QtGui.QCloseEvent()
+                    with patch.object(ev, "spontaneous", return_value=True):
+                        win.closeEvent(ev)
+                    self.assertEqual(mock_ask.call_count, 1)
+                    self.assertTrue(ev.isAccepted())
+                    win.hide()
+                self.assertFalse(win.isVisible())
+                self.assertFalse(win.is_dirty())
                 QtTest.QTest.qWait(80)
                 self.app.processEvents()
                 self.assertIsNone(SettingsWindow._instance)

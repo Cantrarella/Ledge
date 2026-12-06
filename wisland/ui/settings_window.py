@@ -506,12 +506,13 @@ class SettingsWindow(QtWidgets.QWidget):
         category: str | None = None,
         account_id: str | None = None,
     ) -> SettingsWindow:
+        was_open = cls._instance is not None and cls._instance.isVisible()
         if cls._instance is None:
             cls._instance = cls(ctx=ctx, initial_category=category or "general")
         else:
             cls._instance.ctx = ctx
             # 仅在窗口已关闭（隐藏待回收）时重载当前生效配置；若窗口仍打开（含遮挡或最小化），保留未保存修改
-            if not cls._instance.isVisible():
+            if not was_open:
                 cls._instance.reload_draft_from_config()
             if category:
                 cls._instance.switch_category(category)
@@ -527,6 +528,10 @@ class SettingsWindow(QtWidgets.QWidget):
         cls._instance.show()
         cls._instance.raise_()
         cls._instance.activateWindow()
+        if not was_open:
+            fw = cls._instance.focusWidget()
+            if fw is not None and fw is not cls._instance:
+                fw.clearFocus()
         cls._bring_to_front(cls._instance, ctx)
         return cls._instance
 
@@ -629,8 +634,6 @@ class SettingsWindow(QtWidgets.QWidget):
     def hideEvent(self, e):
         self._restore_tooltip_style()
         super().hideEvent(e)
-        if SettingsWindow._instance is self and self._idle_release_ms > 0 and not self.isMinimized():
-            self._idle_release_timer.start(self._idle_release_ms)
 
     def _on_idle_release(self):
         if SettingsWindow._instance is not self or self.isVisible() or self._saving:
@@ -1005,3 +1008,5 @@ class SettingsWindow(QtWidgets.QWidget):
         if not self._closing_confirmed:
             self._discard_changes()
         super().closeEvent(e)
+        if e.isAccepted() and SettingsWindow._instance is self and self._idle_release_ms > 0:
+            self._idle_release_timer.start(self._idle_release_ms)
