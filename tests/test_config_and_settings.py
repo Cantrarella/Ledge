@@ -1437,5 +1437,211 @@ class SettingsConsolidationAndTrayToggleTests(unittest.TestCase):
             menu.close()
 
 
+class SettingsLifecycleAndDiscardTests(unittest.TestCase):
+    """回归验证：设置窗口再次唤起保留未保存修改、标题栏×/Esc/取消统一丢弃与单实例空闲回收。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    def _open_temp_window(self, tmp_dir: str):
+        import wisland.ui.settings_window as sw_mod
+
+        c = Config(path=Path(tmp_dir) / "config.json")
+        c.save()
+        orig_cfg = sw_mod.cfg
+        orig_inst = sw_mod.SettingsWindow._instance
+        sw_mod.cfg = c
+        sw_mod.SettingsWindow._instance = None
+        return sw_mod, c, orig_cfg, orig_inst
+
+    def _cleanup_window(self, sw_mod, orig_cfg, orig_inst):
+        inst = sw_mod.SettingsWindow._instance
+        if inst is not None:
+            try:
+                inst._idle_release_timer.stop()
+                inst.close()
+            except Exception:
+                pass
+        sw_mod.SettingsWindow._instance = orig_inst
+        sw_mod.cfg = orig_cfg
+
+    def test_01_reopen_preserves_unsaved_when_visible_minimized_and_switch_category(self):
+        import tempfile
+        from wisland.ui.settings_window import SettingsWindow
+
+        with tempfile.TemporaryDirectory() as td:
+            sw_mod, c, orig_cfg, orig_inst = self._open_temp_window(td)
+            try:
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                self.app.processEvents()
+                gen_pg = win.leaf_pages[0]
+                orig_pass = bool(c.get("island.passthrough", False))
+                gen_pg.sw_passthrough.setChecked(not orig_pass, emit=True)
+                self.assertTrue(win.is_dirty())
+
+                # 1) 窗口仍打开（可见）时再次唤起：保留未保存修改，磁盘配置未变
+                win2 = SettingsWindow.open_instance(ctx=None)
+                self.app.processEvents()
+                self.assertIs(win2, win)
+                self.assertEqual(gen_pg.sw_passthrough.isChecked(), not orig_pass)
+                self.assertTrue(win.is_dirty())
+                self.assertEqual(bool(Config(path=c.path).get("island.passthrough", False)), orig_pass)
+
+                # 2) 窗口最小化状态下再次唤起：恢复窗口并置前，保留修改
+                win.showMinimized()
+                self.app.processEvents()
+                win3 = SettingsWindow.open_instance(ctx=None)
+                self.app.processEvents()
+                self.assertIs(win3, win)
+                self.assertFalse(win.isMinimized())
+                self.assertTrue(win.isVisible())
+                self.assertEqual(gen_pg.sw_passthrough.isChecked(), not orig_pass)
+                self.assertTrue(win.is_dirty())
+
+                # 3) 带未保存修改时通过指定分类再次唤起：完成跳转且原修改仍在
+                win4 = SettingsWindow.open_instance(ctx=None, category="weather")
+                self.app.processEvents()
+                self.assertIs(win4, win)
+                self.assertEqual(win.stack.currentWidget().key, "weather")
+                self.assertEqual(gen_pg.sw_passthrough.isChecked(), not orig_pass)
+                self.assertTrue(win.is_dirty())
+                self.assertEqual(bool(Config(path=c.path).get("island.passthrough", False)), orig_pass)
+            finally:
+                self._cleanup_window(sw_mod, orig_cfg, orig_inst)
+
+    def test_02_titlebar_close_confirm_and_idle_release(self):
+        import tempfile
+        from unittest.mock import patch
+        from PySide6 import QtGui, QtTest
+        from wisland.ui.settings_window import SettingsWindow
+        from wisland.ui.widgets import ConfirmDialog
+
+        with tempfile.TemporaryDirectory() as td:
+            sw_mod, c, orig_cfg, orig_inst = self._open_temp_window(td)
+            try:
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                win._idle_release_ms = 30
+                self.app.processEvents()
+                gen_pg = win.leaf_pages[0]
+                tools_pg = next(pg for pg in win.leaf_pages if pg.key == "tools")
+                self.assertFalse(tools_pg._built)
+
+                orig_pass = bool(c.get("island.passthrough", False))
+                gen_pg.sw_passthrough.setChecked(not orig_pass, emit=True)
+                self.assertTrue(win.is_dirty())
+
+                # 1) 标题栏 × 关闭时选择「继续编辑」：保留窗口与全部修改
+                with patch.object(ConfirmDialog, "ask", return_value=False) as mock_ask:
+                    ev = QtGui.QCloseEvent()
+                    with patch.object(ev, "spontaneous", return_value=True):
+                        win.closeEvent(ev)
+                    self.assertEqual(mock_ask.call_count, 1)
+                    self.assertFalse(ev.isAccepted())
+                    self.assertTrue(win.isVisible())
+                    self.assertEqual(gen_pg.sw_passthrough.isChecked(), not orig_pass)
+                    self.assertTrue(win.is_dirty())
+
+                # 2) 标题栏 × 关闭时选择「放弃修改」：仅确认一次，控件/草稿恢复一致，保持懒加载，隐藏后释放单实例
+                with patch.object(ConfirmDialog, "ask", return_value=True) as mock_ask:
+                    ev2 = QtGui.QCloseEvent()
+                    with patch.object(ev2, "spontaneous", return_value=True):
+                        win.closeEvent(ev2)
+                    self.assertEqual(mock_ask.call_count, 1)
+                    self.assertTrue(ev2.isAccepted())
+                    win.hide()
+                self.assertEqual(gen_pg.sw_passthrough.isChecked(), orig_pass)
+                self.assertFalse(win.is_dirty())
+                self.assertFalse(tools_pg._built)
+
+                QtTest.QTest.qWait(80)
+                self.app.processEvents()
+                self.assertIsNone(SettingsWindow._instance)
+            finally:
+                self._cleanup_window(sw_mod, orig_cfg, orig_inst)
+
+    def test_03_reopen_after_close_before_release_loads_new_config(self):
+        import tempfile
+        from wisland.ui.settings_window import SettingsWindow
+
+        with tempfile.TemporaryDirectory() as td:
+            sw_mod, c, orig_cfg, orig_inst = self._open_temp_window(td)
+            try:
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                win._idle_release_ms = 5000
+                self.app.processEvents()
+                win.close()
+                self.app.processEvents()
+                self.assertIsNotNone(SettingsWindow._instance)
+                self.assertFalse(win.isVisible())
+
+                # 窗口已关闭但尚未回收期间，外部更新生效配置
+                c.set("island.spotlight_radius", 210, save=True)
+                win2 = SettingsWindow.open_instance(ctx=None, category="general")
+                self.app.processEvents()
+                self.assertIs(win2, win)
+                self.assertEqual(win.leaf_pages[0].sp_spotlight_radius.value(), 210)
+                self.assertFalse(win.is_dirty())
+            finally:
+                self._cleanup_window(sw_mod, orig_cfg, orig_inst)
+
+    def test_04_esc_cancel_button_and_normal_save_paths(self):
+        import tempfile
+        from unittest.mock import patch
+        from PySide6 import QtGui, QtTest
+        from wisland.ui.settings_window import SettingsWindow
+        from wisland.ui.widgets import ConfirmDialog
+
+        with tempfile.TemporaryDirectory() as td:
+            sw_mod, c, orig_cfg, orig_inst = self._open_temp_window(td)
+            try:
+                # 1) Esc 路径：确认放弃后仅弹框一次、控件复位且可回收
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                win._idle_release_ms = 30
+                self.app.processEvents()
+                gen_pg = win.leaf_pages[0]
+                gen_pg.sp_spotlight_radius.setValue(185)
+                self.assertTrue(win.is_dirty())
+                with patch.object(ConfirmDialog, "ask", return_value=True) as mock_ask:
+                    win._sc_esc.activated.emit()
+                self.assertEqual(mock_ask.call_count, 1)
+                self.assertFalse(win.isVisible())
+                self.assertFalse(win.is_dirty())
+                QtTest.QTest.qWait(80)
+                self.app.processEvents()
+                self.assertIsNone(SettingsWindow._instance)
+
+                # 2) 底部「取消」按钮路径：确认放弃后控件复位且可回收
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                win._idle_release_ms = 30
+                self.app.processEvents()
+                gen_pg = win.leaf_pages[0]
+                gen_pg.sp_spotlight_radius.setValue(195)
+                with patch.object(ConfirmDialog, "ask", return_value=True) as mock_ask:
+                    win.btn_cancel.clicked.emit()
+                self.assertEqual(mock_ask.call_count, 1)
+                self.assertFalse(win.isVisible())
+                self.assertFalse(win.is_dirty())
+                QtTest.QTest.qWait(80)
+                self.app.processEvents()
+                self.assertIsNone(SettingsWindow._instance)
+
+                # 3) 正常保存路径：写入磁盘、is_dirty 清零、关闭后可正常回收
+                win = SettingsWindow.open_instance(ctx=None, category="general")
+                win._idle_release_ms = 30
+                self.app.processEvents()
+                gen_pg = win.leaf_pages[0]
+                gen_pg.sp_spotlight_radius.setValue(225)
+                self.assertTrue(win.save_settings())
+                self.assertEqual(Config(path=c.path).get("island.spotlight_radius"), 225)
+                self.assertFalse(win.is_dirty())
+                win.close()
+                QtTest.QTest.qWait(80)
+                self.app.processEvents()
+                self.assertIsNone(SettingsWindow._instance)
+            finally:
+                self._cleanup_window(sw_mod, orig_cfg, orig_inst)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

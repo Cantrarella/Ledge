@@ -482,6 +482,7 @@ class SettingsWindow(QtWidgets.QWidget):
         self._theme_context = settings_theme
         self._tooltip_filter: _SettingsTooltipFilter | None = None
         self._tooltip_qss_active: bool = False
+        self._closing_confirmed: bool = False
         right_lay = vbox(self.header, (self.stack, 1), self.footer, spacing=0, margins=(0, 0, 0, 0))
         self.setLayout(hbox(self.sidebar, (right_lay, 1), spacing=0, margins=(0, 0, 0, 0)))
 
@@ -509,7 +510,9 @@ class SettingsWindow(QtWidgets.QWidget):
             cls._instance = cls(ctx=ctx, initial_category=category or "general")
         else:
             cls._instance.ctx = ctx
-            cls._instance.reload_draft_from_config()
+            # 仅在窗口已关闭（隐藏待回收）时重载当前生效配置；若窗口仍打开（含遮挡或最小化），保留未保存修改
+            if not cls._instance.isVisible():
+                cls._instance.reload_draft_from_config()
             if category:
                 cls._instance.switch_category(category)
         if category == "quota" and account_id:
@@ -626,7 +629,7 @@ class SettingsWindow(QtWidgets.QWidget):
     def hideEvent(self, e):
         self._restore_tooltip_style()
         super().hideEvent(e)
-        if SettingsWindow._instance is self and self._idle_release_ms > 0:
+        if SettingsWindow._instance is self and self._idle_release_ms > 0 and not self.isMinimized():
             self._idle_release_timer.start(self._idle_release_ms)
 
     def _on_idle_release(self):
@@ -954,55 +957,51 @@ class SettingsWindow(QtWidgets.QWidget):
             self.btn_cancel.setEnabled(True)
             self._update_dirty_state()
 
-    def cancel_and_close(self, prompt_if_dirty: bool = False) -> bool:
-        """取消修改：有未保存修改且交互点击时弹出“放弃未保存修改？”确认；确认后丢弃草稿并关闭。"""
-        if self._saving:
-            return False
-        if prompt_if_dirty and self.is_dirty():
-            if not ConfirmDialog.ask(
+    def _confirm_discard_if_dirty(self) -> bool:
+        """存在未保存改动时弹出确认框；用户选择放弃返回 True，继续编辑返回 False。"""
+        if not self.is_dirty():
+            return True
+        return bool(
+            ConfirmDialog.ask(
                 self,
                 "放弃未保存修改？",
                 "当前有未保存的设置更改，确定要放弃这些修改并关闭窗口吗？",
                 confirm_text="放弃修改",
-            ):
-                return False
-        mail_pg = next((pg for pg in self.leaf_pages if isinstance(pg, MailAccountsSettingsPage)), None)
-        if mail_pg is not None:
-            mail_pg.discard_pending()
-        quota_pg = next((pg for pg in self.leaf_pages if isinstance(pg, QuotaSettingsPage)), None)
-        if quota_pg is not None:
-            quota_pg.discard_pending()
-        sub_pg = next((pg for pg in self.leaf_pages if isinstance(pg, SubtitlesSettingsPage)), None)
-        if sub_pg is not None and hasattr(sub_pg, "discard_pending"):
-            sub_pg.discard_pending()
-        self.draft = self.cfg_obj.create_draft()
-        self._baseline_dict = self.draft.to_dict()
-        self.status_lbl.setText("")
-        self._load_all_from_draft()
-        self.close()
+            )
+        )
+
+    def _discard_changes(self):
+        """清理待处理的账号和凭据状态，并使草稿、基线和已构建控件恢复一致（保留懒加载）。"""
+        for pg in self.leaf_pages:
+            if getattr(pg, "_built", True):
+                discard = getattr(pg, "discard_pending", None)
+                if callable(discard):
+                    discard()
+        self.reload_draft_from_config()
+
+    def cancel_and_close(self, prompt_if_dirty: bool = False) -> bool:
+        """取消修改：有未保存修改且交互点击时弹出“放弃未保存修改？”确认；确认后丢弃草稿并关闭。"""
+        if self._saving:
+            return False
+        if prompt_if_dirty and not self._confirm_discard_if_dirty():
+            return False
+        self._discard_changes()
+        self._closing_confirmed = True
+        try:
+            self.close()
+        finally:
+            self._closing_confirmed = False
         return True
 
     def closeEvent(self, e):
         if self._saving:
             e.ignore()
             return
-        if e.spontaneous() and self.is_dirty():
-            if not ConfirmDialog.ask(
-                self,
-                "放弃未保存修改？",
-                "当前有未保存的设置更改，确定要放弃这些修改并关闭窗口吗？",
-                confirm_text="放弃修改",
-            ):
+        if not self._closing_confirmed and e.spontaneous() and self.is_dirty():
+            if not self._confirm_discard_if_dirty():
                 e.ignore()
                 return
         self._restore_tooltip_style()
-        mail_pg = next((pg for pg in self.leaf_pages if isinstance(pg, MailAccountsSettingsPage)), None)
-        if mail_pg is not None:
-            mail_pg.discard_pending()
-        quota_pg = next((pg for pg in self.leaf_pages if isinstance(pg, QuotaSettingsPage)), None)
-        if quota_pg is not None:
-            quota_pg.discard_pending()
-        sub_pg = next((pg for pg in self.leaf_pages if isinstance(pg, SubtitlesSettingsPage)), None)
-        if sub_pg is not None and hasattr(sub_pg, "discard_pending"):
-            sub_pg.discard_pending()
+        if not self._closing_confirmed:
+            self._discard_changes()
         super().closeEvent(e)

@@ -395,3 +395,13 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 - 测试：`tests/test_config_and_settings.py`、`tests/test_branding_ledge.py`、`tests/test_quota_settings.py`、`tests/test_notifications.py`、`tests/test_battery.py` 共 70 passed, 4 subtests passed；`tools_life.py` 调整后复跑 `tests/test_config_and_settings.py` 23 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
 - 已知风险：无新增风险；源码变更尚未重新打包至本地安装版与 Release。
 - 下一阶段：按需打包覆盖安装并更新 Release。
+
+### 设置窗口唤起保留未保存修改与放弃后正常回收修复（2026-12-06）
+
+- 状态：完成（已补充回归测试并提交）
+- 修改内容：
+  1. `wisland/ui/settings_window.py`：`open_instance()` 仅在窗口已关闭（`not isVisible()`）时调用 `reload_draft_from_config()`，窗口仍打开或最小化时保留控件值、草稿与未保存标记并正常恢复置前与跳转；`hideEvent()` 排除最小化误触发；抽取 `_confirm_discard_if_dirty()` 与 `_discard_changes()` 让标题栏 `×`、`Esc` 和底部「取消」共用同一丢弃逻辑，使放弃后草稿/基线/已构建控件恢复一致并可正常空闲回收，同时保持未构建页面的懒加载状态。
+  2. `tests/test_config_and_settings.py`：新增 `SettingsLifecycleAndDiscardTests`（4 项回归测试）。
+- 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_quota_settings.py` + `tests/test_branding_ledge.py` 共 49 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
+- 已知风险：受当前工具非交互式 WindowStation 环境限制，Windows 物理桌面鼠标点击标题栏 `×` 与跨应用遮挡实测待人工桌面复核。
+- 下一阶段：物理桌面复核后按需打包更新。
