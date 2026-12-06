@@ -27,18 +27,26 @@ class _DragHandle(QtWidgets.QWidget):
     """左侧拖拽手柄图标（六点网格 ⋮⋮）。"""
     def __init__(self, parent=None):
         super().__init__(parent)
+        self._active = False
         self.setFixedSize(22, 32)
         self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setToolTip("按住上下拖拽调整顺序")
 
+    def set_active(self, on: bool):
+        on = bool(on)
+        if self._active != on:
+            self._active = on
+            self.update()
+
     def paintEvent(self, e):
         p = painter(self)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(settings_theme.text3(0.85))
+        p.setBrush(settings_theme.on_color() if self._active else settings_theme.text3(0.85))
+        r = 1.75 if self._active else 1.5
         cx, cy = self.width() / 2.0, self.height() / 2.0
         for dx in (-3.0, 3.0):
             for dy in (-6.0, 0.0, 6.0):
-                p.drawEllipse(QtCore.QPointF(cx + dx, cy + dy), 1.5, 1.5)
+                p.drawEllipse(QtCore.QPointF(cx + dx, cy + dy), r, r)
 
 
 class _PageItemRow(Card):
@@ -126,7 +134,9 @@ class _PageItemRow(Card):
             gpos = e.globalPosition().toPoint()
             if not self._dragging and (gpos - self._press_gpos).manhattanLength() > 5:
                 self._dragging = True
+                self.handle.set_active(True)
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                self.update()
             if self._dragging:
                 self.drag_moved.emit(self.key, gpos)
                 e.accept()
@@ -136,19 +146,31 @@ class _PageItemRow(Card):
     def mouseReleaseEvent(self, e):
         if self._dragging:
             self._dragging = False
+            self.handle.set_active(False)
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            self.update()
             self.drag_finished.emit()
         self._press_gpos = None
         super().mouseReleaseEvent(e)
 
     def paintEvent(self, e):
         super().paintEvent(e)
-        if self.hasFocus() or self._dragging:
+        if self._dragging:
+            p = painter(self)
+            r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            fill = QtGui.QColor(settings_theme.on_color())
+            fill.setAlphaF(0.18 if settings_theme.dark else 0.11)
+            edge = QtGui.QColor(settings_theme.on_color())
+            edge.setAlphaF(0.95)
+            p.setBrush(fill)
+            p.setPen(QtGui.QPen(edge, 2.0))
+            p.drawRoundedRect(r, self.radius, self.radius)
+        elif self.hasFocus():
             p = painter(self)
             r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
             c = QtGui.QColor(settings_theme.on_color())
-            c.setAlphaF(0.85 if self._dragging else 0.55)
-            p.setPen(QtGui.QPen(c, 1.5))
+            c.setAlphaF(0.55)
+            p.setPen(QtGui.QPen(c, 1.3))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(r, self.radius, self.radius)
 

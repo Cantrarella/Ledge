@@ -752,6 +752,18 @@ class ComboBox(QtWidgets.QComboBox):
         if items:
             self.set_items(items)
         self.currentIndexChanged.connect(self._on_idx)
+        # 在初始化时一次性设置弹出容器透明与去原生阴影，避免展开时圆角外出现黑角或闪烁
+        view = self.view()
+        if view is not None:
+            container = view.window()
+            if container is not None and container is not self:
+                container.setWindowFlags(
+                    container.windowFlags()
+                    | Qt.WindowType.FramelessWindowHint
+                    | Qt.WindowType.NoDropShadowWindowHint
+                )
+                container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+                container.setStyleSheet("background:transparent;border:none;")
         _bind_theme_slot(self, self._style)
         self._style()
 

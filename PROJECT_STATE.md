@@ -415,3 +415,11 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
   3. `tests/test_config_and_settings.py`：补充单纯最小化保留、最小化后直接关闭回收与关闭重开清除焦点的回归断言。
 - 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` + `tests/test_release_readiness.py` 验证通过；Windows 桌面实机验收通过。
 - 下一阶段：持续观察日常运行表现。
+
+### 下拉框去黑角与页面排序拖拽视觉反馈修复（2026-12-06）
+
+- 状态：完成
+- 修改内容：
+  1. `wisland/ui/widgets.py`：在 `ComboBox.__init__()` 中一次性为弹出容器 `view.window()` 开启 `FramelessWindowHint | NoDropShadowWindowHint` 与 `WA_TranslucentBackground` 及透明背景，消除 Windows 下弹出菜单圆角外侧的黑色直角。
+  2. `wisland/ui/settings/pages_nav.py`：`_DragHandle` 新增 `set_active()` 主色高亮态，`_PageItemRow` 在 `_dragging` 时绘制低饱和主色高亮底色与 `2px` 主色描边，明确区分拖拽中与普通聚焦态。
+- 测试：`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` 共 30 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
