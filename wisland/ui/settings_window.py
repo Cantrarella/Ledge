@@ -674,12 +674,28 @@ class SettingsWindow(QtWidgets.QWidget):
                         pg.show_leaf(leaf_key)
                     cur = pg.current_leaf()
                     if hasattr(cur, "ensure_built"):
+                        was_built = getattr(cur, "_built", True)
                         cur.ensure_built()  # type: ignore[attr-defined]
+                        if not was_built and getattr(cur, "_built", False):
+                            self._sync_lazy_page_baseline(cur)
                 else:
                     if hasattr(pg, "ensure_built"):
+                        was_built = getattr(pg, "_built", True)
                         pg.ensure_built()  # type: ignore[attr-defined]
+                        if not was_built and getattr(pg, "_built", False):
+                            self._sync_lazy_page_baseline(pg)
                     if leaf_key == "about" or getattr(pg, "key", "") == "about":
                         pg.load_from_draft(self.draft)  # type: ignore[attr-defined]
+
+    def _sync_lazy_page_baseline(self, pg: QtWidgets.QWidget):
+        """懒加载页面首次构建后，将其初始加载值同步到基线字典，避免因默认值归一化误报未保存修改。"""
+        save_fn = getattr(pg, "save_to_draft", None)
+        if not callable(save_fn):
+            return
+        base_draft = ConfigDraft(self._baseline_dict)
+        save_fn(base_draft)
+        self._baseline_dict = base_draft.to_dict()
+        save_fn(self.draft)
 
     def reload_draft_from_config(self):
         """放弃未保存草稿，重新从当前生效配置创建新草稿并刷新控件。"""

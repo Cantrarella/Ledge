@@ -410,7 +410,7 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 
 - 状态：完成
 - 修改内容：
-  1. `wisland/ui/settings_window.py`：移除 `hideEvent` 中的回收定时启动，改为在 `closeEvent` 接受关闭（`e.isAccepted()`）后启动 `_idle_release_timer`，修复最小化后不恢复直接关闭无法释放单实例的问题；`open_instance()` 在关闭重开（`not was_open`）时清除子输入控件残留焦点，避免自动聚焦到上次编辑过的输入框。
+  1. `wisland/ui/settings_window.py`：移除 `hideEvent` 中的回收定时启动，改为在 `closeEvent` 接受关闭（`e.isAccepted()`）后启动 `_idle_release_timer`，修复最小化后不恢复直接关闭无法释放单实例的问题；`open_instance()` 在关闭重开（`not was_open`）时清除子输入控件残留焦点，避免自动聚焦到上次编辑过的输入框；`switch_category()` 在懒加载页面首次构建后同步基线（`_sync_lazy_page_baseline`），避免未修改配置误报未保存提示。
   2. `wisland/core/branding.py`、`build/version_info.txt`：版本号由 `1.0.14` 升级至 `1.0.15`。
   3. `tests/test_config_and_settings.py`：补充单纯最小化保留、最小化后直接关闭回收与关闭重开清除焦点的回归断言。
 - 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` + `tests/test_release_readiness.py` 验证通过；Windows 桌面实机验收通过。
