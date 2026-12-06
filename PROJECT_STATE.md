@@ -416,10 +416,10 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 - 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` + `tests/test_release_readiness.py` 验证通过；Windows 桌面实机验收通过。
 - 下一阶段：持续观察日常运行表现。
 
-### 下拉框去黑角与页面排序拖拽视觉反馈修复（2026-12-06）
+### 下拉框抽屉化去黑角与页面排序直接拖拽修复（2026-12-06）
 
 - 状态：完成
 - 修改内容：
-  1. `wisland/ui/widgets.py`：`ComboBox.showPopup()` 改用自带 `WA_TranslucentBackground` 与 `NoDropShadowWindowHint` 的实底圆角 `QMenu` 弹出选项列表，彻底消除 Windows DWM 下的圆角黑角、黑底与透底闪烁。
-  2. `wisland/ui/settings/pages_nav.py`：`_PageItemRow` 拖动时原位切换为淡蓝虚线占位槽，同时在 `list_container` 内创建带投影的跟手浮动预览层（`drag_started` / `drag_moved` / `drag_finished` + `hideEvent` 双重清理）。
-- 测试：`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` 共 30 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
+  1. `wisland/ui/widgets.py`：移除会触发 Windows 10 圆角黑边的 `QMenu` 弹窗，新增纯 `QPainter` 自绘透明顶层弹窗 `_ComboPopup`（`parent=None`、`WA_TranslucentBackground`、`NoDropShadowWindowHint`、`CompositionMode_Source` 清空透明通道），并以紧贴组合框下沿（`y = height - 1`）的无缝抽屉方式配合 `140ms OutCubic` 高度裁剪动画展开（上方平接、下方圆角、主色描边与细分隔线），消除圆角黑角与上下割裂感。
+  2. `wisland/ui/settings/pages_nav.py`：移除导致 `list_lay.removeWidget` 丢失鼠标释放事件的虚线占位槽与浮动影子模式，改为在 `_PageItemRow` 上直接使用 `grabMouse()` / `releaseMouse()`（含 `hideEvent` 兜底释放）进行即时行交换，并以主色高亮边框与浅底标识当前被拖动行。
+- 测试：`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` 共 30 passed, 4 subtests passed；`ComboBox` 抽屉动画及圆角四角透明通道（`alpha=0`）截图验证通过；`compileall` 与 `git diff --check` 通过。

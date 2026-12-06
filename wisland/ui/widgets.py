@@ -737,6 +737,157 @@ class Switch(Hoverable):
             p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
 
 
+class _ComboPopup(QtWidgets.QWidget):
+    """纯 QPainter 绘制的无缝抽屉式下拉浮窗（紧贴选择框底边、向下平滑展开、无黑角）。"""
+    picked = QtCore.Signal(int)
+    closed = QtCore.Signal()
+
+    def __init__(self, combo: ComboBox):
+        super().__init__(None)
+        self._combo = combo
+        self._hover_idx = -1
+        self._open_up = False
+        self._full_h = 0
+        self._anim_h = 0.0
+        self._anim = QtCore.QVariantAnimation(self)
+        self._anim.setDuration(140)
+        self._anim.setEasingCurve(QtCore.QEasingCurve.Type.OutCubic)
+        self._anim.valueChanged.connect(self._on_anim_val)
+        self.setWindowFlags(
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
+        self.setFont(ui_font(13))
+
+    def _on_anim_val(self, v):
+        self._anim_h = float(v)
+        self.update()
+
+    def open_at(self, global_pos: QtCore.QPoint, min_width: int):
+        n = self._combo.count()
+        if n <= 0:
+            return
+        self._hover_idx = self._combo.currentIndex()
+        fm = QtGui.QFontMetrics(self.font())
+        max_tw = max((fm.horizontalAdvance(self._combo.itemText(i)) for i in range(n)), default=60)
+        w = max(min_width, max_tw + 36)
+        item_h = 30
+        h = n * item_h + 10
+        self._full_h = h
+        self.setFixedSize(w, h)
+        scr = QtWidgets.QApplication.screenAt(global_pos) or QtWidgets.QApplication.primaryScreen()
+        x, y = global_pos.x(), global_pos.y()
+        self._open_up = False
+        if scr is not None:
+            ag = scr.availableGeometry()
+            if y + h > ag.bottom():
+                y = max(ag.top(), self._combo.mapToGlobal(QtCore.QPoint(0, 0)).y() - h + 1)
+                self._open_up = True
+            x = max(ag.left(), min(x, ag.right() - w))
+        self.move(x, y)
+        self._anim.stop()
+        self._anim.setStartValue(float(min(24, h)))
+        self._anim.setEndValue(float(h))
+        self._anim_h = float(min(24, h))
+        self.show()
+        self.raise_()
+        self._anim.start()
+
+    def _idx_at(self, pos: QtCore.QPoint) -> int:
+        y = pos.y() - 5
+        if y < 0:
+            return -1
+        idx = y // 30
+        return idx if 0 <= idx < self._combo.count() else -1
+
+    def mouseMoveEvent(self, e):
+        idx = self._idx_at(e.position().toPoint())
+        if idx != self._hover_idx:
+            self._hover_idx = idx
+            self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            idx = self._idx_at(e.position().toPoint())
+            self.close()
+            if idx >= 0:
+                self.picked.emit(idx)
+            return
+        super().mouseReleaseEvent(e)
+
+    def hideEvent(self, e):
+        self._anim.stop()
+        super().hideEvent(e)
+        self.closed.emit()
+
+    def paintEvent(self, e):
+        t = resolve_theme(self._combo)
+        p = painter(self)
+        p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Source)
+        p.fillRect(self.rect(), Qt.GlobalColor.transparent)
+        p.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_SourceOver)
+
+        cur_h = max(8.0, min(float(self.height()), self._anim_h if self._anim_h > 0 else float(self.height())))
+        if self._open_up:
+            p.setClipRect(QtCore.QRectF(0, self.height() - cur_h, self.width(), cur_h))
+        else:
+            p.setClipRect(QtCore.QRectF(0, 0, self.width(), cur_h))
+
+        # 与选择框无缝衔接：向下展开时顶部平角、底部圆角；向上展开时顶部圆角、底部平角
+        r = QtCore.QRectF(0.75, 0.75, self.width() - 1.5, cur_h - 1.5)
+        if self._open_up:
+            r.moveTop(self.height() - cur_h + 0.75)
+        rad = 10.0
+        path = QtGui.QPainterPath()
+        if self._open_up:
+            path.moveTo(r.left(), r.bottom())
+            path.lineTo(r.left(), r.top() + rad)
+            path.quadTo(r.left(), r.top(), r.left() + rad, r.top())
+            path.lineTo(r.right() - rad, r.top())
+            path.quadTo(r.right(), r.top(), r.right(), r.top() + rad)
+            path.lineTo(r.right(), r.bottom())
+            path.closeSubpath()
+        else:
+            path.moveTo(r.left(), r.top())
+            path.lineTo(r.right(), r.top())
+            path.lineTo(r.right(), r.bottom() - rad)
+            path.quadTo(r.right(), r.bottom(), r.right() - rad, r.bottom())
+            path.lineTo(r.left() + rad, r.bottom())
+            path.quadTo(r.left(), r.bottom(), r.left(), r.bottom() - rad)
+            path.closeSubpath()
+
+        bg = QtGui.QColor(34, 36, 44) if t.dark else QtGui.QColor(255, 255, 255)
+        bd = QtGui.QColor(t.on_color())
+        bd.setAlphaF(0.65)
+        p.setBrush(bg)
+        p.setPen(QtGui.QPen(bd, 1.3))
+        p.drawPath(path)
+
+        # 衔接处用极淡分隔线替代硬外框，视觉融为一体
+        sep = QtGui.QColor(255, 255, 255, 16) if t.dark else QtGui.QColor(0, 0, 0, 12)
+        p.setPen(QtGui.QPen(sep, 1.0))
+        seam_y = r.bottom() if self._open_up else r.top()
+        p.drawLine(QtCore.QPointF(r.left() + 8, seam_y), QtCore.QPointF(r.right() - 8, seam_y))
+
+        cur = self._combo.currentIndex()
+        sel_bg = QtGui.QColor(255, 255, 255, 22) if t.dark else QtGui.QColor(0, 0, 0, 12)
+        fg = t.text()
+        n = self._combo.count()
+        for i in range(n):
+            ir = QtCore.QRectF(6, 5 + i * 30, self.width() - 12, 30)
+            if i == self._hover_idx:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(sel_bg)
+                p.drawRoundedRect(ir, 7, 7)
+            f = ui_font(13, W.DemiBold if i == cur else W.Normal)
+            p.setFont(f)
+            p.setPen(t.on_color() if i == cur else fg)
+            p.drawText(ir.adjusted(10, 0, -10, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._combo.itemText(i))
+
+
 class ComboBox(QtWidgets.QComboBox):
     """主题化下拉框：支持 (value, label) 键值对绑定（默认宽度 196px）。"""
     value_changed = QtCore.Signal(object)
@@ -751,14 +902,13 @@ class ComboBox(QtWidgets.QComboBox):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         if items:
             self.set_items(items)
-        self._popup_menu: QtWidgets.QMenu | None = None
+        self._popup: _ComboPopup | None = None
         self.currentIndexChanged.connect(self._on_idx)
         _bind_theme_slot(self, self._style)
         self._style()
 
     def wheelEvent(self, e):
-        # 仅在下拉菜单展开时响应滚轮，防止滚动设置页时误切选项
-        if self._popup_menu is not None and self._popup_menu.isVisible():
+        if self._popup is not None and self._popup.isVisible():
             super().wheelEvent(e)
         else:
             e.ignore()
@@ -766,36 +916,16 @@ class ComboBox(QtWidgets.QComboBox):
     def showPopup(self):
         if self.count() <= 0:
             return
-        t = resolve_theme(self)
-        bd = t.qss_color(t.text(0.16))
-        _m_bg, m_fg, m_sel = t.menu_qss()
-        solid_bg = "rgb(34,36,44)" if t.dark else "rgb(255,255,255)"
-        menu = QtWidgets.QMenu(self)
-        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        menu.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
-        min_w = max(80, self.width() - 8)
-        menu.setStyleSheet(
-            f"QMenu{{background:{solid_bg};color:{m_fg};border:1px solid {bd};"
-            f"border-radius:10px;padding:4px;font-family:'HarmonyOS Sans','Microsoft YaHei UI';font-size:13px;}}"
-            f"QMenu::item{{min-width:{min_w}px;padding:6px 12px;border-radius:7px;}}"
-            f"QMenu::item:selected{{background:{m_sel};color:{m_fg};}}"
-            "QMenu::indicator{width:0;}"
-        )
-        cur = self.currentIndex()
-        for i in range(self.count()):
-            act = menu.addAction(self.itemText(i))
-            if i == cur:
-                f = act.font()
-                f.setWeight(QtGui.QFont.Weight.DemiBold)
-                act.setFont(f)
-            act.triggered.connect(lambda _checked=False, idx=i: self._pick_popup_index(idx))
-        menu.aboutToHide.connect(self._on_popup_hidden)
-        self._popup_menu = menu
-        menu.popup(self.mapToGlobal(QtCore.QPoint(0, self.height() + 4)))
+        if self._popup is None:
+            self._popup = _ComboPopup(self)
+            self._popup.picked.connect(self._pick_popup_index)
+            self._popup.closed.connect(self._on_popup_hidden)
+        self._style()
+        self._popup.open_at(self.mapToGlobal(QtCore.QPoint(0, self.height() - 1)), self.width())
 
     def hidePopup(self):
-        if self._popup_menu is not None and self._popup_menu.isVisible():
-            self._popup_menu.close()
+        if self._popup is not None and self._popup.isVisible():
+            self._popup.close()
 
     def _pick_popup_index(self, idx: int):
         if 0 <= idx < self.count():
@@ -804,6 +934,7 @@ class ComboBox(QtWidgets.QComboBox):
     def _on_popup_hidden(self):
         if self.hasFocus():
             self.clearFocus()
+        self._style()
         self.update()
 
     def set_items(self, items: list[tuple[object, str]]):

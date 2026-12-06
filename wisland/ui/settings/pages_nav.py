@@ -50,10 +50,9 @@ class _DragHandle(QtWidgets.QWidget):
 
 
 class _PageItemRow(Card):
-    """单行页面排序卡片：拖拽手柄 + 图标 + 名称 + 上移 + 下移 + 显示开关。支持鼠标拖拽与键盘上下键移动。"""
-    move_requested = QtCore.Signal(str, int)                 # (key, delta: -1 or +1)
-    drag_started = QtCore.Signal(str, QtCore.QPoint, int)    # (key, global_pos, press_offset_y)
-    drag_moved = QtCore.Signal(str, QtCore.QPoint)           # (key, global_pos)
+    """单行页面排序卡片：拖拽手柄 + 图标 + 名称 + 上移 + 下移 + 显示开关。支持鼠标直接按住拖拽与键盘上下键移动。"""
+    move_requested = QtCore.Signal(str, int)          # (key, delta: -1 or +1)
+    drag_moved = QtCore.Signal(str, QtCore.QPoint)    # (key, global_pos)
     drag_finished = QtCore.Signal()
     visibility_toggled = QtCore.Signal(str, bool)
 
@@ -63,9 +62,7 @@ class _PageItemRow(Card):
         self.glyph = glyph
         self.title = title
         self._dragging = False
-        self._placeholder = False
         self._press_gpos: QtCore.QPoint | None = None
-        self._press_offset_y: int = 0
         self.setMinimumHeight(60)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
@@ -123,20 +120,9 @@ class _PageItemRow(Card):
             return
         super().keyPressEvent(e)
 
-    def set_placeholder_mode(self, on: bool):
-        """拖拽时原位切换为虚线占位槽，隐藏内部控件避免重影。"""
-        on = bool(on)
-        if self._placeholder == on:
-            return
-        self._placeholder = on
-        for w in (self.handle, self.icon_lbl, self.title_lbl, self.btn_up, self.btn_down, self.sw_vis):
-            w.setVisible(not on)
-        self.update()
-
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             self._press_gpos = e.globalPosition().toPoint()
-            self._press_offset_y = int(e.position().y())
             self._dragging = False
             self.setFocus(Qt.FocusReason.MouseFocusReason)
             e.accept()
@@ -146,10 +132,12 @@ class _PageItemRow(Card):
     def mouseMoveEvent(self, e):
         if self._press_gpos is not None:
             gpos = e.globalPosition().toPoint()
-            if not self._dragging and (gpos - self._press_gpos).manhattanLength() > 5:
+            if not self._dragging and (gpos - self._press_gpos).manhattanLength() > 3:
                 self._dragging = True
+                self.grabMouse()
+                self.handle.set_active(True)
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
-                self.drag_started.emit(self.key, gpos, self._press_offset_y)
+                self.update()
             if self._dragging:
                 self.drag_moved.emit(self.key, gpos)
                 e.accept()
@@ -159,7 +147,8 @@ class _PageItemRow(Card):
     def mouseReleaseEvent(self, e):
         if self._dragging:
             self._dragging = False
-            self.set_placeholder_mode(False)
+            if self.mouseGrabber() is self:
+                self.releaseMouse()
             self.handle.set_active(False)
             self.setCursor(Qt.CursorShape.ArrowCursor)
             self.update()
@@ -167,22 +156,29 @@ class _PageItemRow(Card):
         self._press_gpos = None
         super().mouseReleaseEvent(e)
 
+    def hideEvent(self, e):
+        if self._dragging:
+            self._dragging = False
+            if self.mouseGrabber() is self:
+                self.releaseMouse()
+            self.handle.set_active(False)
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+        self._press_gpos = None
+        super().hideEvent(e)
+
     def paintEvent(self, e):
-        if self._placeholder:
-            p = painter(self)
-            r = QtCore.QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-            fill = QtGui.QColor(settings_theme.on_color())
-            fill.setAlphaF(0.10 if settings_theme.dark else 0.06)
-            edge = QtGui.QColor(settings_theme.on_color())
-            edge.setAlphaF(0.55)
-            pen = QtGui.QPen(edge, 1.4, Qt.PenStyle.DashLine)
-            pen.setDashPattern([4, 4])
-            p.setBrush(fill)
-            p.setPen(pen)
-            p.drawRoundedRect(r, self.radius, self.radius)
-            return
         super().paintEvent(e)
-        if self.hasFocus():
+        if self._dragging:
+            p = painter(self)
+            r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            fill = QtGui.QColor(settings_theme.on_color())
+            fill.setAlphaF(0.18 if settings_theme.dark else 0.11)
+            edge = QtGui.QColor(settings_theme.on_color())
+            edge.setAlphaF(0.95)
+            p.setBrush(fill)
+            p.setPen(QtGui.QPen(edge, 2.0))
+            p.drawRoundedRect(r, self.radius, self.radius)
+        elif self.hasFocus():
             p = painter(self)
             r = QtCore.QRectF(self.rect()).adjusted(1, 1, -1, -1)
             c = QtGui.QColor(settings_theme.on_color())
@@ -201,8 +197,6 @@ class PagesNavSettingsPage(SettingsPage):
         super().__init__(ctx, parent)
         self._items_state: list[dict] = []   # [{"key": str, "glyph": str, "title": str, "visible": bool}]
         self._row_widgets: dict[str, _PageItemRow] = {}
-        self._drag_ghost: QtWidgets.QLabel | None = None
-        self._drag_offset_y: int = 0
 
         self.list_container = QtWidgets.QWidget(self.inner)
         self.list_lay = vbox(spacing=8, margins=(0, 0, 0, 0))
@@ -247,7 +241,6 @@ class PagesNavSettingsPage(SettingsPage):
         return list(_FALLBACK_META)
 
     def _rebuild_rows_ui(self, focus_key: str | None = None):
-        self._clear_drag_ghost()
         while self.list_lay.count():
             it = self.list_lay.takeAt(0)
             w = it.widget()
@@ -269,9 +262,7 @@ class PagesNavSettingsPage(SettingsPage):
             bind_theme_context(row, settings_theme)
             row.set_nav_bounds(is_first=(idx == 0), is_last=(idx == n - 1))
             row.move_requested.connect(self.move_page)
-            row.drag_started.connect(self._on_row_drag_started)
             row.drag_moved.connect(self._on_row_drag_moved)
-            row.drag_finished.connect(self._clear_drag_ghost)
             row.visibility_toggled.connect(self.set_page_visible)
             self.list_lay.addWidget(row)
             self._row_widgets[item["key"]] = row
@@ -292,60 +283,12 @@ class PagesNavSettingsPage(SettingsPage):
         self._rebuild_rows_ui(focus_key=key)
         self.changed.emit()
 
-    def hideEvent(self, e):
-        self._clear_drag_ghost()
-        super().hideEvent(e)
-
-    def _clear_drag_ghost(self):
-        if self._drag_ghost is not None:
-            self._drag_ghost.hide()
-            self._drag_ghost.deleteLater()
-            self._drag_ghost = None
-        for rw in self._row_widgets.values():
-            rw.set_placeholder_mode(False)
-
-    def _on_row_drag_started(self, key: str, gpos: QtCore.QPoint, offset_y: int):
-        self._clear_drag_ghost()
-        row = self._row_widgets.get(key)
-        if row is None:
-            return
-        self._drag_offset_y = max(0, min(row.height(), int(offset_y)))
-        row.handle.set_active(True)
-        pm = row.grab()
-        row.set_placeholder_mode(True)
-
-        ghost = QtWidgets.QLabel(self.list_container)
-        ghost.setPixmap(pm)
-        ghost.setFixedSize(row.size())
-        ghost.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        eff = QtWidgets.QGraphicsDropShadowEffect(ghost)
-        eff.setBlurRadius(20)
-        eff.setOffset(0, 4)
-        eff.setColor(QtGui.QColor(0, 0, 0, 55 if not settings_theme.dark else 110))
-        ghost.setGraphicsEffect(eff)
-
-        local_y = self.list_container.mapFromGlobal(gpos).y() - self._drag_offset_y
-        max_y = max(0, self.list_container.height() - ghost.height())
-        ghost.move(0, max(0, min(max_y, local_y)))
-        ghost.show()
-        ghost.raise_()
-        self._drag_ghost = ghost
-
     def _on_row_drag_moved(self, key: str, gpos: QtCore.QPoint):
         keys = [x["key"] for x in self._items_state]
         if key not in keys:
             return
         cur_idx = keys.index(key)
-        row = self._row_widgets.get(key)
-        local_y_raw = self.list_container.mapFromGlobal(gpos).y()
-        if self._drag_ghost is not None and row is not None:
-            max_y = max(0, self.list_container.height() - self._drag_ghost.height())
-            gy = max(0, min(max_y, local_y_raw - self._drag_offset_y))
-            self._drag_ghost.move(0, gy)
-            self._drag_ghost.raise_()
-            local_y = gy + self._drag_ghost.height() / 2.0
-        else:
-            local_y = local_y_raw
+        local_y = self.list_container.mapFromGlobal(gpos).y()
         for target_idx, item in enumerate(self._items_state):
             if target_idx == cur_idx:
                 continue
@@ -365,8 +308,6 @@ class PagesNavSettingsPage(SettingsPage):
                         rw = self._row_widgets.get(st["key"])
                         if rw:
                             rw.set_nav_bounds(is_first=(i == 0), is_last=(i == n - 1))
-                    if self._drag_ghost is not None:
-                        self._drag_ghost.raise_()
                     self._show_tip("")
                     self.changed.emit()
                     break
