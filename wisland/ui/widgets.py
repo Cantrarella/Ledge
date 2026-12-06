@@ -751,28 +751,60 @@ class ComboBox(QtWidgets.QComboBox):
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         if items:
             self.set_items(items)
+        self._popup_menu: QtWidgets.QMenu | None = None
         self.currentIndexChanged.connect(self._on_idx)
-        # 在初始化时一次性设置弹出容器透明与去原生阴影，避免展开时圆角外出现黑角或闪烁
-        view = self.view()
-        if view is not None:
-            container = view.window()
-            if container is not None and container is not self:
-                container.setWindowFlags(
-                    container.windowFlags()
-                    | Qt.WindowType.FramelessWindowHint
-                    | Qt.WindowType.NoDropShadowWindowHint
-                )
-                container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-                container.setStyleSheet("background:transparent;border:none;")
         _bind_theme_slot(self, self._style)
         self._style()
 
     def wheelEvent(self, e):
         # 仅在下拉菜单展开时响应滚轮，防止滚动设置页时误切选项
-        if self.view() is not None and self.view().isVisible():
+        if self._popup_menu is not None and self._popup_menu.isVisible():
             super().wheelEvent(e)
         else:
             e.ignore()
+
+    def showPopup(self):
+        if self.count() <= 0:
+            return
+        t = resolve_theme(self)
+        bd = t.qss_color(t.text(0.16))
+        _m_bg, m_fg, m_sel = t.menu_qss()
+        solid_bg = "rgb(34,36,44)" if t.dark else "rgb(255,255,255)"
+        menu = QtWidgets.QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        menu.setWindowFlag(Qt.WindowType.NoDropShadowWindowHint)
+        min_w = max(80, self.width() - 8)
+        menu.setStyleSheet(
+            f"QMenu{{background:{solid_bg};color:{m_fg};border:1px solid {bd};"
+            f"border-radius:10px;padding:4px;font-family:'HarmonyOS Sans','Microsoft YaHei UI';font-size:13px;}}"
+            f"QMenu::item{{min-width:{min_w}px;padding:6px 12px;border-radius:7px;}}"
+            f"QMenu::item:selected{{background:{m_sel};color:{m_fg};}}"
+            "QMenu::indicator{width:0;}"
+        )
+        cur = self.currentIndex()
+        for i in range(self.count()):
+            act = menu.addAction(self.itemText(i))
+            if i == cur:
+                f = act.font()
+                f.setWeight(QtGui.QFont.Weight.DemiBold)
+                act.setFont(f)
+            act.triggered.connect(lambda _checked=False, idx=i: self._pick_popup_index(idx))
+        menu.aboutToHide.connect(self._on_popup_hidden)
+        self._popup_menu = menu
+        menu.popup(self.mapToGlobal(QtCore.QPoint(0, self.height() + 4)))
+
+    def hidePopup(self):
+        if self._popup_menu is not None and self._popup_menu.isVisible():
+            self._popup_menu.close()
+
+    def _pick_popup_index(self, idx: int):
+        if 0 <= idx < self.count():
+            self.setCurrentIndex(idx)
+
+    def _on_popup_hidden(self):
+        if self.hasFocus():
+            self.clearFocus()
+        self.update()
 
     def set_items(self, items: list[tuple[object, str]]):
         self.blockSignals(True)
