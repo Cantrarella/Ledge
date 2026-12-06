@@ -1301,9 +1301,9 @@ class SettingsConsolidationAndTrayToggleTests(unittest.TestCase):
             win.show()
             self.app.processEvents()
             try:
-                # 1) 固定 8 个一级分类（含新增「设备电量」）、12 个叶子页面
+                # 1) 固定 8 个一级分类（含「设备电量」）、13 个叶子页面（「工具与生活」拆分为「工具」与「生活」）
                 self.assertEqual(len(win.pages), 8)
-                self.assertEqual(len(win.leaf_pages), 12)
+                self.assertEqual(len(win.leaf_pages), 13)
                 self.assertEqual(
                     [t for _, _, t, _ in win._group_specs],
                     ["外观与岛体", "页面与导航", "消息与邮件", "天气", "AI 与字幕", "设备电量", "工具与生活", "数据与关于"],

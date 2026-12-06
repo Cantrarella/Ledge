@@ -10,7 +10,7 @@ from .notify import NotifySettingsPage
 from .pages_nav import PagesNavSettingsPage
 from .quota import QuotaSettingsPage
 from .subtitles import SubtitlesSettingsPage
-from .tools_life import ToolsLifeSettingsPage
+from .tools_life import LifeSettingsPage, ToolsLifeSettingsPage, ToolsSettingsPage
 from .weather import WeatherSettingsPage
 
 __all__ = [
@@ -22,6 +22,8 @@ __all__ = [
     "MailAccountsSettingsPage",
     "QuotaSettingsPage",
     "SubtitlesSettingsPage",
+    "ToolsSettingsPage",
+    "LifeSettingsPage",
     "ToolsLifeSettingsPage",
     "DataSettingsPage",
     "AboutSettingsPage",

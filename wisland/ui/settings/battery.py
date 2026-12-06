@@ -37,17 +37,17 @@ class BatterySettingsPage(SettingsPage):
         self.dev_list_box.setLayout(self.dev_list_lay)
 
         self.finish_layout(
-            self.section("无线设备电量监控", "支持 ROG Delta II、迈从 K99 V2、罗技 HID++、通用 HID 耳机、XInput / PS 手柄、AirPods 与系统蓝牙"),
-            SettingRow("启用设备电量监控", "关闭后停止后台扫描并隐藏当前设备电量数据", self.sw_enabled),
-            SettingRow("后台刷新间隔", "每隔指定秒数扫描一次设备电量（15–300 秒，默认 60 秒）", self.sp_interval),
+            self.section("无线设备电量监控"),
+            SettingRow("启用设备电量监控", "关闭后停止后台扫描", self.sw_enabled),
+            SettingRow("后台刷新间隔", "", self.sp_interval),
 
-            self.section("电量提醒", "每个周期仅提醒一次，充电时静音低电提醒，电量恢复后重置"),
-            SettingRow("开启低电量轻提示", "电量低于阈值时在灵动岛收起态弹出提醒", self.sw_low_notify),
-            SettingRow("低电量提醒阈值", "范围 5%–50%，默认 20%", self.sp_low_thresh),
-            SettingRow("开启充满电轻提示", "设备从充电状态充至 100% 时在灵动岛收起态弹出提醒", self.sw_full_notify),
+            self.section("电量提醒", "充电时静音低电提醒，电量恢复后重置"),
+            SettingRow("开启低电量轻提示", "", self.sw_low_notify),
+            SettingRow("低电量提醒阈值", "", self.sp_low_thresh),
+            SettingRow("开启充满电轻提示", "", self.sw_full_notify),
 
-            self.section("已发现设备", "可为设备设置短别名或在页面中隐藏不需要显示的设备"),
-            SettingRow("扫描无线外设", "支持 2.4G 接收器、USB/蓝牙手柄及已配对蓝牙设备", self.btn_scan),
+            self.section("已发现设备", "可设置短别名或在页面中隐藏"),
+            SettingRow("扫描无线外设", "支持 2.4G 接收器、手柄与蓝牙设备", self.btn_scan),
             self.dev_list_box,
         )
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -20,7 +21,8 @@ from .settings import (
     PagesNavSettingsPage,
     QuotaSettingsPage,
     SubtitlesSettingsPage,
-    ToolsLifeSettingsPage,
+    ToolsSettingsPage,
+    LifeSettingsPage,
     WeatherSettingsPage,
 )
 from .theme import G, W, bind_theme_context, icon_font, settings_theme, ui_font
@@ -110,7 +112,9 @@ LEAF_TO_GROUP: dict[str, tuple[str, str]] = {
     "quota": ("ai_content", "quota"),
     "subtitles": ("ai_content", "subtitles"),
     "battery": ("battery", "battery"),
-    "tools_life": ("tools_life", "tools_life"),
+    "tools_life": ("tools_life", "tools"),
+    "tools": ("tools_life", "tools"),
+    "life": ("tools_life", "life"),
     "data": ("data_about", "data"),
     "about": ("data_about", "about"),
 }
@@ -176,25 +180,21 @@ class _PanelFrame(QtWidgets.QWidget):
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
         dark = settings_theme.dark
-        sep = QtGui.QColor(255, 255, 255, 18) if dark else QtGui.QColor(0, 0, 0, 16)
         if self._role == "sidebar":
-            p.fillRect(self.rect(), QtGui.QColor("#13141a" if dark else "#eaedf4"))
-            p.fillRect(self.width() - 1, 0, 1, self.height(), sep)
+            p.fillRect(self.rect(), QtGui.QColor("#131419" if dark else "#f4f5f7"))
         elif self._role == "header":
-            p.fillRect(self.rect(), QtGui.QColor("#181920" if dark else "#f3f5f9"))
-            p.fillRect(0, self.height() - 1, self.width(), 1, sep)
+            p.fillRect(self.rect(), QtGui.QColor("#181a20" if dark else "#ffffff"))
         else:
-            p.fillRect(self.rect(), QtGui.QColor("#15161c" if dark else "#edf0f6"))
+            sep = QtGui.QColor(255, 255, 255, 10) if dark else QtGui.QColor(0, 0, 0, 10)
+            p.fillRect(self.rect(), QtGui.QColor("#16181e" if dark else "#fafbfc"))
             p.fillRect(0, 0, self.width(), 1, sep)
 
 
 class _TabBarFrame(QtWidgets.QWidget):
-    """二级标签栏容器：自绘 1px 底部分隔线，避免 QFrame setStyleSheet 触发全树样式重算。"""
+    """二级标签栏容器（无多余底线，纯靠留白区隔）。"""
 
     def paintEvent(self, e):
-        p = QtGui.QPainter(self)
-        sep = QtGui.QColor(255, 255, 255, 14) if settings_theme.dark else QtGui.QColor(0, 0, 0, 12)
-        p.fillRect(0, self.height() - 1, self.width(), 1, sep)
+        pass
 
 
 class SettingsGroupPage(QtWidgets.QWidget):
@@ -370,7 +370,8 @@ class SettingsWindow(QtWidgets.QWidget):
         quota_pg = QuotaSettingsPage(ctx, self)
         bat_pg = BatterySettingsPage(ctx, self)
         sub_pg = SubtitlesSettingsPage(ctx, self)
-        tl_pg = ToolsLifeSettingsPage(ctx, self)
+        tools_pg = ToolsSettingsPage(ctx, self)
+        life_pg = LifeSettingsPage(ctx, self)
         data_pg = DataSettingsPage(ctx, self, on_reload_draft=self._load_all_from_draft)
         about_pg = AboutSettingsPage(ctx, self)
 
@@ -384,7 +385,8 @@ class SettingsWindow(QtWidgets.QWidget):
             quota_pg,
             bat_pg,
             sub_pg,
-            tl_pg,
+            tools_pg,
+            life_pg,
             data_pg,
             about_pg,
         ]
@@ -412,6 +414,13 @@ class SettingsWindow(QtWidgets.QWidget):
             [("AI 额度", quota_pg), ("实时字幕", sub_pg)],
             self,
         )
+        grp_tools_life = SettingsGroupPage(
+            "tools_life",
+            G.CLIP,
+            "工具与生活",
+            [("工具", tools_pg), ("生活", life_pg)],
+            self,
+        )
         grp_data_about = SettingsGroupPage(
             "data_about",
             G.GEAR,
@@ -431,7 +440,7 @@ class SettingsWindow(QtWidgets.QWidget):
             ("weather", G.SUN, "天气", weather_pg),
             ("ai_content", G.CPU, "AI 与字幕", grp_ai),
             ("battery", G.BOLT, "设备电量", bat_pg),
-            ("tools_life", G.CLIP, "工具与生活", tl_pg),
+            ("tools_life", G.CLIP, "工具与生活", grp_tools_life),
             ("data_about", G.GEAR, "数据与关于", grp_data_about),
         ]
         self.pages = [pg for _, _, _, pg in self._group_specs]
@@ -476,6 +485,12 @@ class SettingsWindow(QtWidgets.QWidget):
         right_lay = vbox(self.header, (self.stack, 1), self.footer, spacing=0, margins=(0, 0, 0, 0))
         self.setLayout(hbox(self.sidebar, (right_lay, 1), spacing=0, margins=(0, 0, 0, 0)))
 
+        # 常用桌面快捷键：Ctrl+S 保存、Esc 取消/关闭
+        self._sc_save = QtGui.QShortcut(QtGui.QKeySequence("Ctrl+S"), self)
+        self._sc_save.activated.connect(self.save_settings)
+        self._sc_esc = QtGui.QShortcut(QtGui.QKeySequence("Escape"), self)
+        self._sc_esc.activated.connect(lambda: self.cancel_and_close(prompt_if_dirty=self.isVisible()))
+
         bind_theme_context(self, settings_theme)
         _bind_theme_slot(self, self._apply_window_style)
         self._apply_window_style()
@@ -504,10 +519,71 @@ class SettingsWindow(QtWidgets.QWidget):
             )
             if quota_pg is not None:
                 quota_pg.focus_account(account_id)
+        if cls._instance.isMinimized():
+            cls._instance.showNormal()
         cls._instance.show()
         cls._instance.raise_()
         cls._instance.activateWindow()
+        cls._bring_to_front(cls._instance, ctx)
         return cls._instance
+
+    @staticmethod
+    def _bring_to_front(win: QtWidgets.QWidget, ctx=None):
+        """在 Windows 下绕过非前台进程焦点锁，确保设置窗口显示在其他应用最上方。"""
+        if sys.platform != "win32":
+            return
+        try:
+            hwnd = int(win.winId())
+        except Exception:
+            return
+        if not hwnd:
+            return
+        win_svc = getattr(ctx, "windows", None) if ctx is not None else None
+        if win_svc is not None and hasattr(win_svc, "activate"):
+            try:
+                if win_svc.activate(hwnd):
+                    return
+            except Exception:
+                pass
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            u32 = ctypes.WinDLL("user32", use_last_error=True)
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            u32.GetForegroundWindow.restype = wintypes.HWND
+            u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            u32.GetWindowThreadProcessId.restype = wintypes.DWORD
+            u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+            u32.AttachThreadInput.restype = wintypes.BOOL
+            u32.SetWindowPos.argtypes = [
+                wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT
+            ]
+            u32.SetWindowPos.restype = wintypes.BOOL
+            u32.BringWindowToTop.argtypes = [wintypes.HWND]
+            u32.BringWindowToTop.restype = wintypes.BOOL
+            u32.SetForegroundWindow.argtypes = [wintypes.HWND]
+            u32.SetForegroundWindow.restype = wintypes.BOOL
+            HWND_TOPMOST = -1
+            HWND_NOTOPMOST = -2
+            SWP_NOMOVE = 0x0002
+            SWP_NOSIZE = 0x0001
+            SWP_SHOWWINDOW = 0x0040
+            fg = u32.GetForegroundWindow()
+            cur_tid = k32.GetCurrentThreadId()
+            fg_tid = u32.GetWindowThreadProcessId(fg, None) if fg else 0
+            attached = bool(fg_tid and fg_tid != cur_tid and u32.AttachThreadInput(cur_tid, fg_tid, True))
+            try:
+                # 短暂置顶再取消置顶，可将窗口强制提到普通窗口 Z 序最上方且不长期遮挡其他应用
+                u32.SetWindowPos(hwnd, wintypes.HWND(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+                u32.SetWindowPos(hwnd, wintypes.HWND(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW)
+                u32.BringWindowToTop(hwnd)
+                u32.SetForegroundWindow(hwnd)
+            finally:
+                if attached:
+                    u32.AttachThreadInput(cur_tid, fg_tid, False)
+        except Exception:
+            pass
 
     def _apply_tooltip_style(self):
         app = QtWidgets.QApplication.instance()
@@ -575,7 +651,7 @@ class SettingsWindow(QtWidgets.QWidget):
 
     def paintEvent(self, e):
         p = QtGui.QPainter(self)
-        bg = QtGui.QColor("#181920" if settings_theme.dark else "#f3f5f9")
+        bg = QtGui.QColor("#181a20" if settings_theme.dark else "#ffffff")
         p.fillRect(self.rect(), bg)
 
     def switch_category(self, key: str):
@@ -674,7 +750,7 @@ class SettingsWindow(QtWidgets.QWidget):
         gen_pg: GeneralSettingsPage = pg_map["general"]  # type: ignore[assignment]
         wth_pg: WeatherSettingsPage = pg_map["weather"]  # type: ignore[assignment]
         nav_pg: PagesNavSettingsPage = pg_map["pages_nav"]  # type: ignore[assignment]
-        tl_pg: ToolsLifeSettingsPage = pg_map["tools_life"]  # type: ignore[assignment]
+        life_pg: LifeSettingsPage = pg_map["life"]  # type: ignore[assignment]
         for err in errors:
             if "热键" in err:
                 self.switch_category("general")
@@ -683,11 +759,11 @@ class SettingsWindow(QtWidgets.QWidget):
                 self.switch_category("pages_nav")
                 nav_pg._show_tip(err)
             elif "提醒结束时间" in err or "提醒开始小时" in err or "提醒结束小时" in err:
-                self.switch_category("tools_life")
-                tl_pg.row_window.set_error(err)
+                self.switch_category("life")
+                life_pg.row_window.set_error(err)
             elif "午休时间" in err:
-                self.switch_category("tools_life")
-                tl_pg.row_lunch_time.set_error(err)
+                self.switch_category("life")
+                life_pg.row_lunch_time.set_error(err)
             elif "城市" in err:
                 self.switch_category("weather")
                 wth_pg.row_city.set_error(err)
@@ -910,6 +986,15 @@ class SettingsWindow(QtWidgets.QWidget):
         if self._saving:
             e.ignore()
             return
+        if e.spontaneous() and self.is_dirty():
+            if not ConfirmDialog.ask(
+                self,
+                "放弃未保存修改？",
+                "当前有未保存的设置更改，确定要放弃这些修改并关闭窗口吗？",
+                confirm_text="放弃修改",
+            ):
+                e.ignore()
+                return
         self._restore_tooltip_style()
         mail_pg = next((pg for pg in self.leaf_pages if isinstance(pg, MailAccountsSettingsPage)), None)
         if mail_pg is not None:

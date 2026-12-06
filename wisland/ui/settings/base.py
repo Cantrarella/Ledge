@@ -6,7 +6,7 @@ from PySide6 import QtCore, QtWidgets
 
 from ...core.config import ConfigDraft
 from ..theme import W, bind_theme_context, settings_theme, ui_font
-from ..widgets import ComboBox, DoubleSpinBox, LineEdit, PasswordEdit, ScrollArea, SettingRow, SpinBox, Switch, _bind_theme_slot, vbox
+from ..widgets import ComboBox, DoubleSpinBox, LineEdit, PasswordEdit, ScrollArea, SettingGroup, SettingRow, SpinBox, Switch, _bind_theme_slot, vbox
 
 
 class SettingsPage(ScrollArea):
@@ -83,12 +83,12 @@ class SettingsPage(ScrollArea):
             sub.setFont(ui_font(12, W.Normal))
             sub.setWordWrap(True)
             self._sec_descs.append(sub)
-            return vbox(lbl, sub, spacing=2, margins=(4, 10, 4, 2))
-        return vbox(lbl, spacing=2, margins=(4, 10, 4, 2))
+            return vbox(lbl, sub, spacing=2, margins=(4, 16, 4, 4))
+        return vbox(lbl, spacing=2, margins=(4, 16, 4, 4))
 
     def _style_sections(self):
         tc = settings_theme.qss_color(settings_theme.text())
-        sc = settings_theme.qss_color(settings_theme.text3())
+        sc = settings_theme.qss_color(settings_theme.text2(0.82 if not settings_theme.dark else 0.74))
         for lbl in self._sec_titles:
             lbl.setStyleSheet(f"QLabel{{color:{tc};background:transparent;}}")
         for sub in self._sec_descs:
@@ -103,8 +103,25 @@ class SettingsPage(ScrollArea):
             row.set_error("")
 
     def finish_layout(self, *widgets):
-        # 滚动容器底部保留 24px 内边距，确保最后一组卡片可完整滚到底部操作栏上方
-        lay = vbox(*widgets, None, spacing=10, margins=(20, 12, 20, 24))
+        # 自动将连续的 SettingRow 聚合进 SettingGroup 大卡片，行间以 1px 极淡分割线隔开
+        grouped_items = []
+        pending_rows: list[SettingRow] = []
+
+        def _flush_rows():
+            if pending_rows:
+                grouped_items.append(SettingGroup(*pending_rows, parent=self.inner))
+                pending_rows.clear()
+
+        for item in widgets:
+            if isinstance(item, SettingRow):
+                pending_rows.append(item)
+            else:
+                _flush_rows()
+                grouped_items.append(item)
+        _flush_rows()
+
+        # 滚动容器底部保留 24px 内边距，确保最后一组内容可完整滚到底部操作栏上方
+        lay = vbox(*grouped_items, None, spacing=8, margins=(20, 8, 20, 24))
         self.inner.setLayout(lay)
         self._style_sections()
         bind_theme_context(self, settings_theme)

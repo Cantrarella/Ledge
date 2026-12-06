@@ -44,14 +44,14 @@ class DataSettingsPage(SettingsPage):
         self.btn_reset.clicked.connect(self._reset_defaults)
 
         self.finish_layout(
-            self.section("配置文件与维护", "直接编辑或从磁盘重新加载 config.json，或打开本地数据存储目录"),
+            self.section("配置文件与维护"),
             SettingRow("编辑配置 config.json", str(CONFIG_PATH), btn_open_cfg),
-            SettingRow("重新加载配置", f"从磁盘重新读取 config.json 并立即应用到正在运行的 {DISPLAY_NAME}", btn_reload_cfg),
+            SettingRow("重新加载配置", f"从磁盘读取并应用到正在运行的 {DISPLAY_NAME}", btn_reload_cfg),
             SettingRow("打开数据目录", str(DATA_DIR), btn_open_dir),
-            self.section("配置备份与恢复", "导入或恢复默认后将载入当前草稿，点击右下角「保存设置」后正式写入生效"),
-            SettingRow("导出当前配置", "将当前已保存的 config.json 导出备份为独立的 JSON 文件", btn_export),
-            SettingRow("导入配置文件", "从备份 JSON 文件读取配置并经校验后载入到当前设置草稿", btn_import),
-            SettingRow("恢复出厂默认设置", "配置将恢复默认，原配置会先自动备份至 data/config.backup.json", self.btn_reset),
+            self.section("配置备份与恢复", "导入或恢复默认后需点击「保存设置」生效"),
+            SettingRow("导出当前配置", "", btn_export),
+            SettingRow("导入配置文件", "", btn_import),
+            SettingRow("恢复出厂默认设置", "原配置将先备份至 data/config.backup.json", self.btn_reset),
         )
 
     def _open_config_file(self):

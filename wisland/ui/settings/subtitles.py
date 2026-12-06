@@ -36,17 +36,17 @@ class SubtitlesSettingsPage(SettingsPage):
         self.sp_max_seg = SpinBox(2, 60, 1, suffix=" 秒", width=196)
 
         self.finish_layout(
-            self.section("音频采集与语音检测", "配置实时字幕监听的声音来源与断句灵敏度（重启字幕后生效）"),
-            SettingRow("声音采集来源", "选择监听电脑正在播放的系统音频（内录）或麦克风输入", self.cb_source),
-            SettingRow("指定音频设备名", "可填写声卡或耳机关键词筛选设备；留空则自动使用默认输出/输入设备", self.ed_device),
-            SettingRow("VAD 语音检测阈值", "范围 0.05~0.95，数值越小越容易触发语音识别，默认 0.40", self.sp_vad_th),
-            SettingRow("最长单句切分时长", "连续说话不间断时强制切分句子的最大秒数", self.sp_max_seg),
-            self.section("双语字幕与大模型翻译", "开启后将识别到的日文原文字幕实时翻译为中文并双语对照显示"),
-            SettingRow("显示中文译文", "在实时字幕中同时显示中文译文", self.sw_tr_enabled),
-            SettingRow("边说边译（流式草稿）", "在说话未结束前提前预测并刷新中文草稿译文", self.sw_tr_live),
-            SettingRow("接口地址 (Base URL)", "兼容 OpenAI / DeepSeek 格式的 API 根地址", self.ed_base_url),
-            SettingRow("模型名称 (Model)", "用于实时字幕翻译的模型名称（如 deepseek-chat 或 deepseek-flash）", self.ed_model),
-            SettingRow("接口密钥 (API Key)", "用于调用翻译接口的密钥（保存在 Windows 凭据管理器）", self.ed_api_key),
+            self.section("音频采集与语音检测", "重启字幕后生效"),
+            SettingRow("声音采集来源", "", self.cb_source),
+            SettingRow("指定音频设备名", "留空自动使用默认设备，可填关键词筛选", self.ed_device),
+            SettingRow("VAD 语音检测阈值", "范围 0.05~0.95，越小越容易触发识别", self.sp_vad_th),
+            SettingRow("最长单句切分时长", "", self.sp_max_seg),
+            self.section("双语字幕与大模型翻译"),
+            SettingRow("显示中文译文", "", self.sw_tr_enabled),
+            SettingRow("边说边译（流式草稿）", "说话未结束前提前刷新中文草稿译文", self.sw_tr_live),
+            SettingRow("接口地址 (Base URL)", "兼容 OpenAI / DeepSeek 格式", self.ed_base_url),
+            SettingRow("模型名称 (Model)", "", self.ed_model),
+            SettingRow("接口密钥 (API Key)", "保存在 Windows 凭据管理器", self.ed_api_key),
         )
 
     def load_from_draft(self, draft: ConfigDraft):

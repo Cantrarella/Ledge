@@ -99,8 +99,8 @@ def test_01_branding_constants_and_ui_surfaces(qt_app, tmp_path):
 
         gen_pg = next(pg for pg in win.leaf_pages if isinstance(pg, GeneralSettingsPage))
         gen_rows = [r for r in gen_pg.findChildren(SettingRow)]
-        autostart_desc = next(r for r in gen_rows if r.title_lbl.text() == "开机启动").sub_lbl.text()
-        assert "启动 Ledge" in autostart_desc
+        autostart_row = next(r for r in gen_rows if r.title_lbl.text() == "开机启动")
+        autostart_desc = autostart_row.sub_lbl.text() if autostart_row.sub_lbl is not None else ""
         assert "Wisland" not in autostart_desc
 
         data_pg = next(pg for pg in win.leaf_pages if isinstance(pg, DataSettingsPage))

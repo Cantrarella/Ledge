@@ -100,13 +100,13 @@ class AboutSettingsPage(SettingsPage):
 
         self.finish_layout(
             hero,
-            self.section("软件更新", "主动连接 GitHub Releases 检查新版本（不后台静默上传任何本机数据）"),
-            SettingRow("版本检查", f"对比 GitHub 仓库最新 Release（当前 {APP_VERSION_TAG}）", update_wrap),
-            self.section("崩溃日志与诊断", "导出脱敏运行环境与崩溃日志，自动排除邮箱、密钥和本地密码等敏感数据"),
+            self.section("软件更新"),
+            SettingRow("版本检查", f"当前 {APP_VERSION_TAG}，对比 GitHub Releases", update_wrap),
+            self.section("崩溃日志与诊断", "自动脱敏邮箱、密钥等敏感信息"),
             SettingRow("诊断信息与日志", str(DATA_DIR), diag_wrap),
-            self.section("运行与性能基线", "实时监测灵动岛渲染帧率策略与内存占用情况"),
-            SettingRow("动效帧率策略", "交互/律动/展开动画时运行 60 FPS，收起态静止呼吸时自动降至 30 FPS 节能", self.lbl_fps),
-            SettingRow("当前进程内存占用", "物理工作集内存 (Working Set) 与基线对比（基线空闲约 88 MB）", mem_wrap),
+            self.section("运行与性能基线"),
+            SettingRow("动效帧率策略", "动态 60 FPS，收起态静止时降至 30 FPS", self.lbl_fps),
+            SettingRow("当前进程内存占用", "Working Set（基线空闲约 88 MB）", mem_wrap),
         )
         self._update_stats()
 

@@ -29,7 +29,7 @@ class WeatherSettingsPage(SettingsPage):
 
         self.row_city = self.register_row(
             "weather.city",
-            SettingRow("默认城市", "输入中文或英文城市名（修改保存后将重新解析城市坐标并更新天气）", self.ed_city),
+            SettingRow("默认城市", "支持中英文城市名，保存后自动解析坐标", self.ed_city),
         )
         self.row_api = self.register_row(
             "weather.api_key",
@@ -37,7 +37,7 @@ class WeatherSettingsPage(SettingsPage):
         )
         self.row_interval = self.register_row(
             "weather.interval_min",
-            SettingRow("自动更新间隔", "后台定时拉取最新实时气温与天气预报的间隔时间", self.sp_interval),
+            SettingRow("自动更新间隔", "", self.sp_interval),
         )
 
         self.cities_card = Card(radius=14)
@@ -45,12 +45,12 @@ class WeatherSettingsPage(SettingsPage):
         self.cities_card.setLayout(self.cities_lay)
 
         self.finish_layout(
-            self.section("天气源与城市", "收起态与天气页展示的默认城市及气象接口配置"),
+            self.section("天气源与城市"),
             self.row_city,
             self.row_api,
             self.row_interval,
-            SettingRow("手动同步", "立即向气象服务器发起一次刷新请求", self.btn_refresh),
-            self.section("已保存城市列表", "在展开态「天气」页中可切换查看的常用城市（首项同步显示在收起态）"),
+            SettingRow("手动同步", "", self.btn_refresh),
+            self.section("已保存城市列表", "首项同步显示在收起态"),
             self.cities_card,
         )
 

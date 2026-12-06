@@ -37,38 +37,38 @@ class GeneralSettingsPage(SettingsPage):
 
         self.row_hotkey = self.register_row(
             "hotkeys.toggle",
-            SettingRow("展开 / 收起热键", "支持 Ctrl / Alt / Shift / Win 加字母、数字或 F1~F12（如 Ctrl+Alt+I）", self.ed_hotkey),
+            SettingRow("展开 / 收起热键", "支持 Ctrl / Alt / Shift / Win 组合键，留空禁用", self.ed_hotkey),
         )
 
         self.finish_layout(
-            self.section("外观与启动", "分别设置灵动岛皮肤、展开态聚光灯与设置窗口主题，以及开机自动运行行为"),
+            self.section("外观与启动"),
             self.register_row(
                 "island.theme",
-                SettingRow("岛体皮肤", "选择灵动岛本身的外观皮肤（含跟随背景自动与经典纯黑）", self.cb_theme),
+                SettingRow("岛体皮肤", "", self.cb_theme),
             ),
             self.register_row(
                 "island.spotlight_enabled",
-                SettingRow("展开态聚光灯", "开启后在灵动岛展开态下跟随鼠标照亮面板与卡片边框", self.sw_spotlight),
+                SettingRow("展开态聚光灯", "展开态下跟随鼠标照亮面板与卡片边框", self.sw_spotlight),
             ),
             self.register_row(
                 "island.spotlight_style",
-                SettingRow("聚光效果类型", "选择展开态聚光灯的光效纹理样式（后续可扩展更多特效）", self.cb_spotlight_style),
+                SettingRow("聚光效果类型", "", self.cb_spotlight_style),
             ),
             self.register_row(
                 "island.spotlight_radius",
-                SettingRow("聚光半径大小", "控制展开态聚光灯与科技纹理的照亮半径范围（80~260 px，默认 155 px）", self.sp_spotlight_radius),
+                SettingRow("聚光半径大小", "", self.sp_spotlight_radius),
             ),
             self.register_row(
                 "settings_window.theme",
-                SettingRow("设置窗口主题", "独立控制设置中心窗口本身的浅色或深色外观", self.cb_settings_theme),
+                SettingRow("设置窗口主题", "", self.cb_settings_theme),
             ),
-            SettingRow("开机启动", f"登录 Windows 时自动在后台启动 {DISPLAY_NAME}", self.sw_autostart),
-            self.section("交互与可见性", "控制灵动岛的展开触发、鼠标穿透、截图显示与全屏避让"),
-            SettingRow("展开方式", "控制鼠标移入灵动岛时的展开策略（也可在灵动岛上双击快速切换长关）", self.cb_expand),
-            SettingRow("可穿透", "开启后鼠标点击直接穿透给下方窗口，灵动岛仅响应右键菜单与收起态滚轮", self.sw_passthrough),
-            SettingRow("在截图中显示", "开启后截图和录屏可拍到灵动岛；关闭则对截图工具完全隐身", self.sw_capture),
-            SettingRow("全屏应用时自动隐藏", "当前台运行全屏游戏或全屏视频时自动隐藏灵动岛", self.sw_fullscreen),
-            self.section("全局快捷键", "使用键盘组合键在任意窗口下快速展开或收起灵动岛"),
+            SettingRow("开机启动", "", self.sw_autostart),
+            self.section("交互与可见性"),
+            SettingRow("展开方式", "双击岛体可快速切换长关", self.cb_expand),
+            SettingRow("可穿透", "鼠标点击穿透给下方窗口，仅保留右键菜单与收起态滚轮", self.sw_passthrough),
+            SettingRow("在截图中显示", "关闭后对截图与录屏工具完全隐身", self.sw_capture),
+            SettingRow("全屏应用时自动隐藏", "", self.sw_fullscreen),
+            self.section("全局快捷键"),
             self.row_hotkey,
         )
 

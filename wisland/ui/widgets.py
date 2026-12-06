@@ -591,14 +591,15 @@ class LineEdit(QtWidgets.QLineEdit):
 
     def _style(self):
         t = resolve_theme(self)
-        bg = t.qss_color(t.card(1.2))
+        bg = "rgba(255,255,255,16)" if t.dark else "rgba(0,0,0,11)"
         fg = t.qss_color(t.text())
         bd = t.qss_color(t.text(0.14))
         fc = t.qss_color(t.on_color())
         self.setStyleSheet(
-            f"QLineEdit{{background:{bg};border:1px solid {bd};border-radius:10px;"
+            f"QLineEdit{{background:{bg};border:1px solid transparent;border-radius:9px;"
             f"padding:0 12px;color:{fg};"
             f"selection-background-color:rgba(79,140,255,120)}}"
+            f"QLineEdit:hover{{background:rgba({'255,255,255,22' if t.dark else '0,0,0,16'});}}"
             f"QLineEdit:focus{{border:1.5px solid {fc};}}")
         pal = self.palette()
         pal.setColor(QtGui.QPalette.ColorRole.PlaceholderText, t.text3())
@@ -785,14 +786,16 @@ class ComboBox(QtWidgets.QComboBox):
 
     def _style(self):
         t = resolve_theme(self)
-        bg = t.qss_color(t.card(1.2))
+        bg = "rgba(255,255,255,16)" if t.dark else "rgba(0,0,0,11)"
         fg = t.qss_color(t.text())
         bd = t.qss_color(t.text(0.14))
         fc = t.qss_color(t.on_color())
         m_bg, m_fg, m_sel = t.menu_qss()
         self.setStyleSheet(
-            f"QComboBox{{background:{bg};border:1px solid {bd};border-radius:10px;"
+            f"QComboBox{{background:{bg};border:1px solid transparent;border-radius:9px;"
             f"padding:0 28px 0 12px;color:{fg};}}"
+            f"QComboBox:hover{{background:rgba({'255,255,255,22' if t.dark else '0,0,0,16'});}}"
+            f"QComboBox:focus{{border:1.5px solid {fc};}}"
             f"QComboBox:hover,QComboBox:focus{{border:1.5px solid {fc};}}"
             "QComboBox::drop-down{subcontrol-origin:padding;subcontrol-position:top right;border:none;width:26px;}"
             f"QComboBox QAbstractItemView{{background:{m_bg};color:{m_fg};"
@@ -820,19 +823,69 @@ class ComboBox(QtWidgets.QComboBox):
         p.drawPath(path)
 
 
+def _init_spinbox_common(box: QtWidgets.QAbstractSpinBox, suffix: str, width: int):
+    """统一初始化主题化 SpinBox / DoubleSpinBox 的尺寸、内嵌单位边距与信号绑定。"""
+    box._unit_text = (suffix or "").strip()
+    box.setFixedHeight(32)
+    box.setFixedWidth(width)
+    box.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+    box.setFont(ui_font(13, num=True))
+    le = box.lineEdit()
+    if le is not None:
+        right_margin = 24
+        if box._unit_text:
+            fm = QtGui.QFontMetrics(ui_font(12, W.Medium))
+            right_margin += fm.horizontalAdvance(box._unit_text) + 10
+        le.setTextMargins(8, 0, right_margin, 0)
+
+
+def _style_spinbox_common(box: QtWidgets.QAbstractSpinBox, cls_name: str):
+    t = resolve_theme(box)
+    bg = "rgba(255,255,255,16)" if t.dark else "rgba(0,0,0,11)"
+    fg = t.qss_color(t.text())
+    fc = t.qss_color(t.on_color())
+    box.setStyleSheet(
+        f"{cls_name}{{background:{bg};border:1px solid transparent;border-radius:9px;"
+        f"padding:0 6px;color:{fg};}}"
+        f"{cls_name}:hover{{background:rgba({'255,255,255,22' if t.dark else '0,0,0,16'});}}"
+        f"{cls_name}:focus{{border:1.5px solid {fc};}}"
+        f"{cls_name}::up-button,{cls_name}::down-button{{width:20px;border:none;background:transparent;}}"
+    )
+
+
+def _paint_spinbox_overlay(box: QtWidgets.QAbstractSpinBox):
+    """在 SpinBox 内侧右侧绘制单位文字与极简矢量上下微调箭头（无多余竖线）。"""
+    p = painter(box)
+    t = resolve_theme(box)
+    h = box.height()
+    w = box.width()
+    btn_x = w - 24
+
+    arrow_c = QtGui.QColor(t.text2(0.75))
+    p.setPen(QtGui.QPen(arrow_c, 1.35, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    cx = w - 12.5
+    cy_up = h * 0.35
+    p.drawPolyline([QtCore.QPointF(cx - 2.8, cy_up + 1.4), QtCore.QPointF(cx, cy_up - 1.4), QtCore.QPointF(cx + 2.8, cy_up + 1.4)])
+    cy_dn = h * 0.65
+    p.drawPolyline([QtCore.QPointF(cx - 2.8, cy_dn - 1.4), QtCore.QPointF(cx, cy_dn + 1.4), QtCore.QPointF(cx + 2.8, cy_dn - 1.4)])
+
+    unit = getattr(box, "_unit_text", "")
+    if unit:
+        p.setFont(ui_font(12, W.Medium))
+        p.setPen(t.text2(0.76))
+        fm = p.fontMetrics()
+        uw = fm.horizontalAdvance(unit)
+        ur = QtCore.QRectF(btn_x - uw - 6, 0, uw, h)
+        p.drawText(ur, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, unit)
+
+
 class SpinBox(QtWidgets.QSpinBox):
-    """主题化整数微调框（默认宽度 196px；单位外置展示，避免混入输入框）。"""
+    """主题化整数微调框（默认宽度 196px，支持框内右侧内嵌单位）。"""
     def __init__(self, min_v: int = 0, max_v: int = 9999, step: int = 1, suffix: str = "", parent=None, width: int = 196):
         super().__init__(parent)
         self.setRange(min_v, max_v)
         self.setSingleStep(step)
-        self._unit_text = (suffix or "").strip()
-        self.setFixedHeight(32)
-        self.setFixedWidth(width)
-        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setFont(ui_font(13, num=True))
-        if self.lineEdit() is not None:
-            self.lineEdit().setTextMargins(8, 0, 0, 0)
+        _init_spinbox_common(self, suffix, width)
         _bind_theme_slot(self, self._style)
         self._style()
 
@@ -843,34 +896,22 @@ class SpinBox(QtWidgets.QSpinBox):
             e.ignore()
 
     def _style(self):
-        t = resolve_theme(self)
-        bg = t.qss_color(t.card(1.2))
-        fg = t.qss_color(t.text())
-        bd = t.qss_color(t.text(0.14))
-        fc = t.qss_color(t.on_color())
-        self.setStyleSheet(
-            f"QSpinBox{{background:{bg};border:1px solid {bd};border-radius:10px;"
-            f"padding:0 10px;color:{fg};}}"
-            f"QSpinBox:hover,QSpinBox:focus{{border:1.5px solid {fc};}}"
-            "QSpinBox::up-button,QSpinBox::down-button{width:18px;border:none;background:transparent;}"
-        )
+        _style_spinbox_common(self, "QSpinBox")
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        _paint_spinbox_overlay(self)
 
 
 class DoubleSpinBox(QtWidgets.QDoubleSpinBox):
-    """主题化浮点数微调框（默认宽度 196px；单位外置展示，避免混入输入框）。"""
+    """主题化浮点数微调框（默认宽度 196px，支持框内右侧内嵌单位）。"""
     def __init__(self, min_v: float = 0.0, max_v: float = 100.0, step: float = 0.05, decimals: int = 2,
                  suffix: str = "", parent=None, width: int = 196):
         super().__init__(parent)
         self.setDecimals(decimals)
         self.setRange(min_v, max_v)
         self.setSingleStep(step)
-        self._unit_text = (suffix or "").strip()
-        self.setFixedHeight(32)
-        self.setFixedWidth(width)
-        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setFont(ui_font(13, num=True))
-        if self.lineEdit() is not None:
-            self.lineEdit().setTextMargins(8, 0, 0, 0)
+        _init_spinbox_common(self, suffix, width)
         _bind_theme_slot(self, self._style)
         self._style()
 
@@ -881,17 +922,11 @@ class DoubleSpinBox(QtWidgets.QDoubleSpinBox):
             e.ignore()
 
     def _style(self):
-        t = resolve_theme(self)
-        bg = t.qss_color(t.card(1.2))
-        fg = t.qss_color(t.text())
-        bd = t.qss_color(t.text(0.14))
-        fc = t.qss_color(t.on_color())
-        self.setStyleSheet(
-            f"QDoubleSpinBox{{background:{bg};border:1px solid {bd};border-radius:10px;"
-            f"padding:0 10px;color:{fg};}}"
-            f"QDoubleSpinBox:hover,QDoubleSpinBox:focus{{border:1.5px solid {fc};}}"
-            "QDoubleSpinBox::up-button,QDoubleSpinBox::down-button{width:18px;border:none;background:transparent;}"
-        )
+        _style_spinbox_common(self, "QDoubleSpinBox")
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        _paint_spinbox_overlay(self)
 
 
 class SettingRow(Card):
@@ -903,7 +938,7 @@ class SettingRow(Card):
     def __init__(self, title: str, subtitle: str = "", control: QtWidgets.QWidget | None = None,
                  badge: str = "", parent=None):
         super().__init__(parent, radius=14, alpha=1.0)
-        self.setMinimumHeight(60)
+        self.setMinimumHeight(58 if subtitle else 48)
         self.control = control
         self._stacked_mode = False
 
@@ -935,20 +970,9 @@ class SettingRow(Card):
         self._left_lay = vbox(*left_items, spacing=4)
         self._ctrl_wrap = QtWidgets.QWidget(self)
         self._unit_lbl: QtWidgets.QLabel | None = None
-        unit_text = getattr(control, "_unit_text", "") if control is not None else ""
-        if control is not None and unit_text:
-            unit_w = 40
-            gap_w = 8
-            total_w = max(control.width(), 196) if control.width() > 0 else 196
-            control.setFixedWidth(max(72, total_w - unit_w - gap_w))
-            self._unit_lbl = QtWidgets.QLabel(unit_text, self)
-            self._unit_lbl.setFont(ui_font(12.5, W.Medium))
-            self._unit_lbl.setFixedWidth(unit_w)
-            self._unit_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-            self._ctrl_lay = hbox(control, self._unit_lbl, spacing=gap_w, margins=(0, 0, 0, 0))
-            self._ctrl_wrap.setFixedWidth(total_w)
-        else:
-            self._ctrl_lay = hbox(control, spacing=0, margins=(0, 0, 0, 0)) if control is not None else hbox()
+        self._grouped = False
+        self._show_divider = False
+        self._ctrl_lay = hbox(control, spacing=0, margins=(0, 0, 0, 0)) if control is not None else hbox()
         self._ctrl_wrap.setLayout(self._ctrl_lay)
 
         self._main_lay = QtWidgets.QBoxLayout(QtWidgets.QBoxLayout.Direction.LeftToRight, self)
@@ -961,13 +985,33 @@ class SettingRow(Card):
         _bind_theme_slot(self, self._style_labels)
         self._style_labels()
 
+    def set_grouped(self, grouped: bool, show_divider: bool = False):
+        """切换极简扁平分组模式：去掉外框与圆角卡片底，行间仅保留极淡 1px 分割线。"""
+        self._grouped = bool(grouped)
+        self._show_divider = bool(show_divider)
+        if self._grouped:
+            self._main_lay.setContentsMargins(4, 13, 4, 13)
+        else:
+            self._main_lay.setContentsMargins(16, 12, 16, 12)
+        self.update()
+
+    def paintEvent(self, e):
+        if not self._grouped:
+            super().paintEvent(e)
+            return
+        if self._show_divider:
+            p = painter(self)
+            t = resolve_theme(self)
+            line_c = QtGui.QColor(255, 255, 255, 11) if t.dark else QtGui.QColor(0, 0, 0, 10)
+            p.setPen(QtGui.QPen(line_c, 1.0))
+            p.drawLine(QtCore.QPointF(4, 0.5), QtCore.QPointF(max(4, self.width() - 4), 0.5))
+
     def _style_labels(self):
         t = resolve_theme(self)
         self.title_lbl.setStyleSheet(f"QLabel{{color:{t.qss_color(t.text())};background:transparent;}}")
         if self.sub_lbl is not None:
-            self.sub_lbl.setStyleSheet(f"QLabel{{color:{t.qss_color(t.text3())};background:transparent;}}")
-        if self._unit_lbl is not None:
-            self._unit_lbl.setStyleSheet(f"QLabel{{color:{t.qss_color(t.text2())};background:transparent;}}")
+            sub_c = t.text2(0.84 if not t.dark else 0.76)
+            self.sub_lbl.setStyleSheet(f"QLabel{{color:{t.qss_color(sub_c)};background:transparent;}}")
         self.err_lbl.setStyleSheet(f"QLabel{{color:{t.qss_color(t.up())};background:transparent;}}")
         if hasattr(self, "badge_lbl") and self.badge_lbl is not None:
             self.badge_lbl.set_color(t.on_color())
@@ -998,6 +1042,21 @@ class SettingRow(Card):
                 self._main_lay.setDirection(QtWidgets.QBoxLayout.Direction.LeftToRight)
                 self._main_lay.setSpacing(14)
                 self._main_lay.setAlignment(self._ctrl_wrap, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
+
+
+class SettingGroup(QtWidgets.QWidget):
+    """极简扁平分组容器：直接铺在纯净主背景上，不绘制外层卡片框，仅靠留白与行间极淡细线区隔。"""
+    def __init__(self, *rows: SettingRow, parent=None):
+        super().__init__(parent)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self._rows: list[SettingRow] = []
+        for idx, row in enumerate(rows):
+            row.setParent(self)
+            row.set_grouped(True, show_divider=(idx > 0))
+            lay.addWidget(row)
+            self._rows.append(row)
 
 
 class ConfirmDialog(QtWidgets.QDialog):

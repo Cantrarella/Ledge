@@ -187,8 +187,8 @@ class IslandPetSettingsPage(SettingsPage):
         gl.addWidget(self.btn_grad_start)
         gl.addWidget(self.btn_grad_end)
 
-        self.row_custom_color = SettingRow("自定义时间颜色", "点击色块从调色板选择时间文字颜色", self.btn_custom_color)
-        self.row_gradient_color = SettingRow("渐变起止颜色", "选择预设渐变或分别调整左/右端点颜色", self.grad_box)
+        self.row_custom_color = SettingRow("自定义时间颜色", "", self.btn_custom_color)
+        self.row_gradient_color = SettingRow("渐变起止颜色", "", self.grad_box)
 
         self.sp_hover_ms = SpinBox(0, 5000, 20, suffix=" ms", width=196)
         self.sp_collapse_ms = SpinBox(0, 10000, 50, suffix=" ms", width=196)
@@ -199,28 +199,28 @@ class IslandPetSettingsPage(SettingsPage):
         self.sw_netease_log = Switch()
 
         self.finish_layout(
-            self.section("停靠与位置", "调整灵动岛吸附的显示器、屏幕边缘及沿边偏移（也可直接按住灵动岛拖拽）"),
-            SettingRow("停靠屏幕边缘", "灵动岛默认贴附的屏幕边缘方向", self.cb_edge),
-            SettingRow("沿边位置比例", "50% 为正中，0% 靠近左/上端，100% 靠近右/下端", self.sp_pos),
-            SettingRow("目标显示器", "选择灵动岛停靠所在的显示器屏幕", self.cb_screen),
-            self.section("收起态与小表情", "设置收起胶囊显示的常驻视图与自动轮换节奏（收起态滚轮也可随时切换）"),
-            SettingRow("收起态当前视图", "灵动岛收起时默认展示的内容样式", self.cb_compact),
-            SettingRow("时间天气 / 小表情轮换间隔", "每隔指定秒数在时间天气与小表情间自动切换（设为 0 秒则不自动轮换）", self.sp_cycle),
-            self.section("时间字体与颜色", "选择收起态数字的字体风格与主题自适应配色方案（移植自 BrimDeck）"),
-            SettingRow("效果预览", "按当前风格与颜色实时预览收起态时间效果", self.clock_preview),
-            SettingRow("时间字体风格", "固定内置 7 种精选数字字体（不含任意系统字体）", self.cb_clock_style),
-            SettingRow("时间配色方案", "支持主题默认色、精选单色、跟随封面、自定义及水平渐变", self.cb_clock_color),
-            SettingRow("收起态显示天气", "关闭后收起态胶囊仅居中显示纯净大时间", self.sw_compact_weather),
+            self.section("停靠与位置", "也可直接按住灵动岛拖拽调整"),
+            SettingRow("停靠屏幕边缘", "", self.cb_edge),
+            SettingRow("沿边位置比例", "0% 靠左/上，50% 居中，100% 靠右/下", self.sp_pos),
+            SettingRow("目标显示器", "", self.cb_screen),
+            self.section("收起态与小表情"),
+            SettingRow("收起态当前视图", "", self.cb_compact),
+            SettingRow("时间天气 / 小表情轮换间隔", "设为 0 秒则不自动轮换", self.sp_cycle),
+            self.section("时间字体与颜色"),
+            SettingRow("效果预览", "", self.clock_preview),
+            SettingRow("时间字体风格", "", self.cb_clock_style),
+            SettingRow("时间配色方案", "", self.cb_clock_color),
+            SettingRow("收起态显示天气", "关闭后仅居中显示大时间", self.sw_compact_weather),
             self.row_custom_color,
             self.row_gradient_color,
-            self.section("动效响应与毛玻璃", "岛体动效保持动态 60 FPS、空闲 30 FPS；此处可微调悬停延迟与背景模糊采样率"),
-            SettingRow("悬停展开延迟", "鼠标移入收起态灵动岛后触发自动展开的等待毫秒数", self.sp_hover_ms),
-            SettingRow("移出收起延迟", "鼠标离开展开态灵动岛后自动收起的缓冲毫秒数", self.sp_collapse_ms),
-            SettingRow("毛玻璃背景采样率", "展开态身后画面模糊纹理的每秒更新次数（建议 6~15 FPS）", self.sp_blur_fps),
-            self.section("音乐与歌词联动", "控制系统媒体播放及网易云音乐与收起态胶囊的联动行为"),
-            SettingRow("播放时自动切到音乐视图", "检测到音乐播放时收起态自动显示封面、律动波形与歌词，暂停 8 秒后切回", self.sw_media_auto),
-            SettingRow("收起态显示实时歌词", "音乐播放时在收起态胶囊右侧滚动显示当前同步歌词", self.sw_media_lyrics),
-            SettingRow("读取网易云本地日志", "从网易云客户端本地日志获取精准播放状态与进度", self.sw_netease_log),
+            self.section("动效响应与毛玻璃"),
+            SettingRow("悬停展开延迟", "", self.sp_hover_ms),
+            SettingRow("移出收起延迟", "", self.sp_collapse_ms),
+            SettingRow("毛玻璃背景采样率", "建议 6~15 FPS", self.sp_blur_fps),
+            self.section("音乐与歌词联动"),
+            SettingRow("播放时自动切到音乐视图", "暂停 8 秒后自动切回", self.sw_media_auto),
+            SettingRow("收起态显示实时歌词", "", self.sw_media_lyrics),
+            SettingRow("读取网易云本地日志", "获取更精准的播放状态与进度", self.sw_netease_log),
         )
 
         self.cb_clock_style.value_changed.connect(lambda *_: self._refresh_clock_controls())

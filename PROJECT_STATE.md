@@ -383,3 +383,15 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 - 测试：`tests/test_idle_pause_and_diagnostics.py`、`tests/test_island_modules.py`、`tests/test_release_matrix.py` 共 14 passed；`tests/test_battery.py` 与 `tests/test_config_and_settings.py` 共 38 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
 - 已知风险：当前运行中的 `C:\Users\User\AppData\Local\Programs\Ledge\Ledge.exe` 仍为旧构建，需重新打包并更新安装目录后，观察实机是否仍触发 `0x8001010d`。
 - 下一阶段：按需重新打包并更新安装版。
+
+### 设置中心极简视觉升级、窗口置前与子页拆分（2026-12-06）
+
+- 状态：完成（已推送源码，暂未重新打包）
+- 修改内容：
+  1. `wisland/ui/settings_window.py`、`wisland/ui/widgets.py`、`wisland/ui/settings/base.py`：去除多余卡片外框、面板分割线与输入控件常态硬边框，右侧统一为纯净主面，采用极淡行间分割线与填充态输入控件；`SpinBox` / `DoubleSpinBox` 单位内嵌到框内右侧并绘制矢量微调箭头。
+  2. `wisland/ui/settings_window.py`：`open_instance()` 恢复最小化并通过 Win32 `_bring_to_front`（`AttachThreadInput` + 短暂 Z 序置顶切换）解决被其他窗口遮挡的问题；`closeEvent` 增加 `e.spontaneous() and is_dirty()` 未保存确认拦截；新增 `Ctrl+S` 保存与 `Esc` 取消快捷键。
+  3. `wisland/ui/settings/tools_life.py`、`wisland/ui/settings/__init__.py`、`wisland/ui/settings_window.py`：将「工具与生活」拆分为 `工具` | `生活` 两个二级子页，并同步更新深链映射与错误路由。
+  4. `wisland/ui/settings/{general,island_pet,notify,weather,subtitles,battery,tools_life,data,about}.py`：精简全站冗余副标题，无副标题行收紧至 `48px` 高度。
+- 测试：`tests/test_config_and_settings.py`、`tests/test_branding_ledge.py`、`tests/test_quota_settings.py`、`tests/test_notifications.py`、`tests/test_battery.py` 共 70 passed, 4 subtests passed；`tools_life.py` 调整后复跑 `tests/test_config_and_settings.py` 23 passed, 4 subtests passed；`compileall` 与 `git diff --check` 通过。
+- 已知风险：无新增风险；源码变更尚未重新打包至本地安装版与 Release。
+- 下一阶段：按需打包覆盖安装并更新 Release。
