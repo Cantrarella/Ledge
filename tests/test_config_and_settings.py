@@ -1671,6 +1671,135 @@ class SettingsLifecycleAndDiscardTests(unittest.TestCase):
             finally:
                 self._cleanup_window(sw_mod, orig_cfg, orig_inst)
 
+    def test_combo_drawer_click_stay_open_and_toggle_close(self):
+        """验证一体式抽屉下拉框：单击松手不误关、再次点击本体干净收起、点选切换生效且销毁时自动清理浮窗。"""
+        from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+        from wisland.ui.widgets import ComboBox
+
+        host = QtWidgets.QWidget()
+        host.resize(260, 260)
+        cb = ComboBox([("a", "选项 A"), ("b", "选项 B"), ("c", "选项 C")], parent=host)
+        cb.move(20, 20)
+        host.show()
+        self.app.processEvents()
+        try:
+            # 1) 按下打开后，模拟真实 Popup Grab 将上方松手事件转发给浮窗，不应误关
+            QtTest.QTest.mousePress(
+                cb, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, cb.rect().center()
+            )
+            self.app.processEvents()
+            self.assertIsNotNone(cb._popup)
+            self.assertTrue(cb._popup.isVisible())
+            self.assertTrue(cb._popup_open)
+
+            rel_outside = QtGui.QMouseEvent(
+                QtCore.QEvent.Type.MouseButtonRelease,
+                QtCore.QPointF(cb.width() / 2, -14.0),
+                QtCore.QPointF(cb.mapToGlobal(cb.rect().center())),
+                QtCore.Qt.MouseButton.LeftButton,
+                QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+            )
+            QtWidgets.QApplication.sendEvent(cb._popup, rel_outside)
+            self.app.processEvents()
+            self.assertTrue(cb._popup.isVisible())
+
+            # 2) 展开态再次点击上方选择框本体：应干净收起且不重开
+            press_outside = QtGui.QMouseEvent(
+                QtCore.QEvent.Type.MouseButtonPress,
+                QtCore.QPointF(cb.width() / 2, -14.0),
+                QtCore.QPointF(cb.mapToGlobal(cb.rect().center())),
+                QtCore.Qt.MouseButton.LeftButton,
+                QtCore.Qt.MouseButton.LeftButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+            )
+            QtWidgets.QApplication.sendEvent(cb._popup, press_outside)
+            QtTest.QTest.mousePress(
+                cb, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, cb.rect().center()
+            )
+            self.app.processEvents()
+            self.assertFalse(cb._popup.isVisible())
+            self.assertFalse(cb._popup_open)
+
+            # 3) 重新展开并点击第二项选中切换
+            cb.showPopup()
+            self.app.processEvents()
+            QtTest.QTest.mouseClick(
+                cb._popup,
+                QtCore.Qt.MouseButton.LeftButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.QPoint(cb._popup.width() // 2, 4 + 30 + 15),
+            )
+            self.app.processEvents()
+            self.assertEqual(cb.current_value(), "b")
+            self.assertFalse(cb._popup.isVisible())
+        finally:
+            host.close()
+            host.deleteLater()
+            self.app.processEvents()
+
+    def test_pages_nav_smooth_drag_reorder_and_escape_cancel(self):
+        """验证页面与导航拖拽：1:1 跟手位移、平滑让位换序、松手归位释放鼠标，以及 Esc 取消还原顺序。"""
+        import tempfile
+        from PySide6 import QtCore, QtGui, QtTest, QtWidgets
+        from wisland.ui.settings.pages_nav import PagesNavSettingsPage
+
+        with tempfile.TemporaryDirectory() as td:
+            c = Config(path=Path(td) / "config.json")
+            win = SettingsWindow(ctx=None, config_obj=c, initial_category="pages_nav")
+            win.show()
+            self.app.processEvents()
+            try:
+                page = win.findChild(PagesNavSettingsPage)
+                self.assertIsNotNone(page)
+                initial_order = page.ordered_keys()
+                first_key = initial_order[0]
+                r0 = page._row_widgets[first_key]
+
+                # 1) 按下并向下连续拖动跨越两行：被拖行实时 1:1 跟手移动并更新顺序
+                QtTest.QTest.mousePress(
+                    r0, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, QtCore.QPoint(25, 25)
+                )
+                self.app.processEvents()
+                tracked_ys = []
+                for cy in (35, 95, 165):
+                    pt = r0.mapFromParent(QtCore.QPoint(25, cy))
+                    QtTest.QTest.mouseMove(r0, pt)
+                    self.app.processEvents()
+                    tracked_ys.append(r0.y())
+                self.assertEqual(tracked_ys, [10, 70, 140])
+                self.assertEqual(page.ordered_keys()[2], first_key)
+
+                QtTest.QTest.mouseRelease(
+                    r0,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                    r0.mapFromParent(QtCore.QPoint(25, 165)),
+                )
+                QtTest.QTest.qWait(160)
+                self.app.processEvents()
+                self.assertIsNone(QtWidgets.QWidget.mouseGrabber())
+                self.assertTrue(page.list_lay.isEnabled())
+                after_drag_order = page.ordered_keys()
+                self.assertEqual(after_drag_order[2], first_key)
+
+                # 2) 再次起拖后按 Esc 取消：应还原至起拖前顺序并释放鼠标捕获
+                top_key = after_drag_order[0]
+                rt = page._row_widgets[top_key]
+                QtTest.QTest.mousePress(
+                    rt, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, QtCore.QPoint(25, 25)
+                )
+                QtTest.QTest.mouseMove(rt, rt.mapFromParent(QtCore.QPoint(25, 165)))
+                self.app.processEvents()
+                self.assertNotEqual(page.ordered_keys()[0], top_key)
+                QtTest.QTest.keyClick(rt, QtCore.Qt.Key.Key_Escape)
+                QtTest.QTest.qWait(160)
+                self.app.processEvents()
+                self.assertEqual(page.ordered_keys(), after_drag_order)
+                self.assertIsNone(QtWidgets.QWidget.mouseGrabber())
+            finally:
+                win.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

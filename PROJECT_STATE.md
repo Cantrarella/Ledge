@@ -416,10 +416,11 @@ e9aa703 feat(notify,ui): add themed unread quick dock, foreground auto-clear and
 - 测试：`SettingsLifecycleAndDiscardTests` 4 passed；`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` + `tests/test_release_readiness.py` 验证通过；Windows 桌面实机验收通过。
 - 下一阶段：持续观察日常运行表现。
 
-### 下拉框抽屉化去黑角与页面排序直接拖拽修复（2026-12-06）
+### 一体式抽屉下拉框与页面排序丝滑跟手拖拽重构（2026-12-06）
 
 - 状态：完成
 - 修改内容：
-  1. `wisland/ui/widgets.py`：移除会触发 Windows 10 圆角黑边的 `QMenu` 弹窗，新增纯 `QPainter` 自绘透明顶层弹窗 `_ComboPopup`（`parent=None`、`WA_TranslucentBackground`、`NoDropShadowWindowHint`、`CompositionMode_Source` 清空透明通道），并以紧贴组合框下沿（`y = height - 1`）的无缝抽屉方式配合 `140ms OutCubic` 高度裁剪动画展开（上方平接、下方圆角、主色描边与细分隔线），消除圆角黑角与上下割裂感。
-  2. `wisland/ui/settings/pages_nav.py`：移除导致 `list_lay.removeWidget` 丢失鼠标释放事件的虚线占位槽与浮动影子模式，改为在 `_PageItemRow` 上直接使用 `grabMouse()` / `releaseMouse()`（含 `hideEvent` 兜底释放）进行即时行交换，并以主色高亮边框与浅底标识当前被拖动行。
-- 测试：`tests/test_config_and_settings.py` + `tests/test_branding_ledge.py` 共 30 passed, 4 subtests passed；`ComboBox` 抽屉动画及圆角四角透明通道（`alpha=0`）截图验证通过；`compileall` 与 `git diff --check` 通过。
+  1. `wisland/ui/widgets.py`：将 `ComboBox` 与 `_ComboPopup` 升级为纯 `QPainter` 自绘的一体式无缝抽屉下拉框——接管 `mousePressEvent` 与 Popup 外部释放防误关逻辑（单击稳定展开、再次点击选择框本体抑制重开干净收起、支持按住滑入选中与键盘导航、拦截滚轮防底层滚动错位、随宿主销毁自动清理顶层浮窗）；展开态选择框底角切平、翻转箭头朝上并与抽屉共享连续主色外框与实底色，彻底消除 Windows 10 圆角黑边与上下割裂感。
+  2. `wisland/ui/settings/pages_nav.py`：重构为“按住 1:1 实时跟手浮动 + 其余行 `QPropertyAnimation` 平滑让位”排序交互——子标签开启鼠标穿透实现任意位置直接起拖，拖拽期间冻结 `QVBoxLayout` 自动跳变并置顶实底高亮卡片紧跟鼠标位移，跨越中线时其余行以 `150ms OutCubic` 平滑让位，松手（及 `Esc` 取消、`hideEvent` 兜底）后平滑落位并同步布局顺序。
+  3. `tests/test_config_and_settings.py`：新增 `test_combo_drawer_click_stay_open_and_toggle_close` 与 `test_pages_nav_smooth_drag_reorder_and_escape_cancel` 回归单测。
+- 测试：全量测试套件 `222 passed, 4 subtests passed`；`compileall`、`git diff --check` 与 Windows 10 桌面真机交互验收全部通过。
