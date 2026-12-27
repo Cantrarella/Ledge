@@ -25,6 +25,7 @@ class SettingsPage(ScrollArea):
         self._rows: dict[str, SettingRow] = {}
         self._built: bool = not lazy
         self._building: bool = False
+        self._draft_loaded: bool = False
         self._pending_draft: ConfigDraft | None = None
         _bind_theme_slot(self, self._style_sections)
 
@@ -48,6 +49,7 @@ class SettingsPage(ScrollArea):
             was_blocked = self.blockSignals(True)
             try:
                 self.load_from_draft(draft)
+                self._draft_loaded = True
             finally:
                 self.blockSignals(was_blocked)
 
@@ -55,6 +57,7 @@ class SettingsPage(ScrollArea):
         """记录待加载草稿，待页面真正构建时再写入控件。"""
         if self._built:
             self.load_from_draft(draft)
+            self._draft_loaded = True
         else:
             self._pending_draft = draft
 

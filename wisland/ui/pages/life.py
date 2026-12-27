@@ -1052,7 +1052,7 @@ class LifePage(Page):
 
     def _open_life_settings(self):
         if self.ctx and hasattr(self.ctx, "open_settings"):
-            self.ctx.open_settings("tools_life")
+            self.ctx.open_settings("life")
 
     def switch_view(self, key: str, animate: bool = True):
         order = ("todo", "water", "sit")

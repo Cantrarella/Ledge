@@ -71,8 +71,6 @@ SWP_NOOWNERZORDER = 0x0200
 WM_HOTKEY = 0x0312
 WM_DISPLAYCHANGE = 0x007E
 WM_POWERBROADCAST = 0x0218
-WM_DEVICECHANGE = 0x0219
-DBT_DEVNODES_CHANGED = 0x0007
 WM_DPICHANGED = 0x02E0
 PBT_APMRESUMESUSPEND = 0x0007
 PBT_APMRESUMEAUTOMATIC = 0x0012
@@ -110,7 +108,6 @@ class Island(QtWidgets.QWidget):
     notify_banner_dismissed = QtCore.Signal()   # 关闭收起态通知横幅（不清未读）
     life_reminder_clicked = QtCore.Signal(str)  # 点击生活提醒 ("water"|"sit")
     resumed_from_sleep = QtCore.Signal()        # 系统从睡眠/休眠唤醒
-    device_changed = QtCore.Signal()            # 系统 USB/蓝牙设备连接或断开变化
     foreground_activated = QtCore.Signal()      # 前台窗口切换或全屏应用激活
 
     def __init__(self, pages: list, peak_fn=None, registry=None):
@@ -1009,8 +1006,19 @@ class Island(QtWidgets.QWidget):
 
         # Step 2: 根据目标边和当前收起模式（含天气、未读色点与横幅）计算新尺寸
         nw, nh = self.target_size()
-        self.sw.to(nw, 300, 0.55)
-        self.sh.to(nh, 300, 0.55)
+        cross_to_vert = (self.sw.x > self.sh.x * 1.15) and (nw < nh)
+        cross_to_horiz = (self.sh.x > self.sw.x * 1.15) and (nw > nh)
+        if cross_to_vert:
+            # 横转竖：收缩轴（宽）高速临界阻尼先行收窄，伸展轴（高）缓步舒展，全程保持胶囊长宽比避开方形
+            self.sw.to(nw, 4200, 1.0)
+            self.sh.to(nh, 120, 0.92)
+        elif cross_to_horiz:
+            # 竖转横：收缩轴（高）高速临界阻尼先行收窄，伸展轴（宽）缓步舒展
+            self.sw.to(nw, 120, 0.92)
+            self.sh.to(nh, 4200, 1.0)
+        else:
+            self.sw.to(nw, 300, 0.55)
+            self.sh.to(nh, 300, 0.55)
 
         # Step 3: 以新尺寸夹紧沿边位置，并以当前实际轮廓衔接贴边距离
         horiz = edge in ("top", "bottom")
@@ -1103,9 +1111,9 @@ class Island(QtWidgets.QWidget):
                 return True
         if not self.expanded and not self._fs_hidden:
             _, cm = self.compact.layout_state()
-            # 仅在非静止时钟态（pet/media/subtitle/activity）或模式过渡期保持持续帧循环；
-            # 纯时钟/天气静止态停帧，靠分钟边界、背景变化、天气/未读/鼠标事件按需唤醒
-            if cm != "idle" or self.compact.busy() or (time.monotonic() - self.compact._mode_t) < 0.35:
+            # 仅在非静止态（pet/media/subtitle/activity）或模式过渡期保持持续帧循环；
+            # 纯时钟/天气及安静的聆听待命态(sub_idle)静止后停帧，靠分钟边界、背景变化、新字幕/事件按需唤醒
+            if cm not in ("idle", "sub_idle") or self.compact.busy() or (time.monotonic() - self.compact._mode_t) < 0.35:
                 return True
         return False
 
@@ -1122,7 +1130,7 @@ class Island(QtWidgets.QWidget):
             if not (user32.GetAsyncKeyState(0x01) & 0x8000):
                 self._end_drag(gcur)
             else:
-                cp = QtCore.QPointF(gcur) + self.drag_off
+                cp = self._clamp_drag_center(QtCore.QPointF(gcur) + self.drag_off, gcur)
                 self.fx.to(cp.x())
                 self.fy.to(cp.y())
         if not self.expanded:
@@ -1301,6 +1309,45 @@ class Island(QtWidgets.QWidget):
             self.timer.setInterval(16)
 
     # ================================================================ 形状计算
+    def _clamp_drag_center(self, cp: QtCore.QPointF, gcur: QtCore.QPoint) -> QtCore.QPointF:
+        """拖拽跟随鼠标时限制单屏物理外边缘越界（最多允许 4px 贴边压入），防止半截横向胶囊捅出屏幕外被硬切成方块；相邻多屏方向保持自由跨屏。"""
+        sg = self._screen_geom()
+        R = self._avail()
+        w_cur = max(36.0, float(self.sw.x))
+        h_cur = max(24.0, float(self.sh.x))
+        over = 4.0
+        x, y = float(cp.x()), float(cp.y())
+
+        has_left_scr = QtGui.QGuiApplication.screenAt(QtCore.QPoint(sg.left() - 8, gcur.y())) not in (None, self.scr)
+        has_right_scr = QtGui.QGuiApplication.screenAt(QtCore.QPoint(sg.right() + 8, gcur.y())) not in (None, self.scr)
+        has_top_scr = QtGui.QGuiApplication.screenAt(QtCore.QPoint(gcur.x(), sg.top() - 8)) not in (None, self.scr)
+        has_bot_scr = QtGui.QGuiApplication.screenAt(QtCore.QPoint(gcur.x(), sg.bottom() + 8)) not in (None, self.scr)
+
+        min_x = R.left() + w_cur * 0.5 - over
+        max_x = R.right() - w_cur * 0.5 + over
+        if min_x <= max_x:
+            if not has_left_scr and x < min_x:
+                x = min_x
+            if not has_right_scr and x > max_x:
+                x = max_x
+
+        min_y = R.top() + h_cur * 0.5 - over
+        max_y = R.bottom() - h_cur * 0.5 + over
+        if min_y <= max_y:
+            if not has_top_scr and y < min_y:
+                y = min_y
+            if not has_bot_scr and y > max_y:
+                y = max_y
+
+        return QtCore.QPointF(x, y)
+
+    @staticmethod
+    def _is_orthogonal_drag_edge(edge: str, w: float, h: float) -> bool:
+        """拖拽途中胶囊长轴与目标边垂直（如横胶囊靠近左/右竖边）时为 True，避免未转竖前把胶囊一端削成直角方块。"""
+        if edge in ("left", "right"):
+            return w > h * 1.25
+        return h > w * 1.25
+
     def _nearest_edge(self, body: QtCore.QRectF) -> tuple[str, float]:
         R = self._avail()
         gaps = {
@@ -1342,7 +1389,7 @@ class Island(QtWidgets.QWidget):
             c = self._center_on_edge(self.edge, self.along.x, g, w, h)
             va, vg = self.along.v, self.gap.v
             vx, vy = {"top": (va, vg), "bottom": (va, -vg), "left": (vg, va), "right": (-vg, va)}[self.edge]
-            if self.neck_edge is None and g < JOIN:
+            if self.neck_edge is None and g < JOIN and not self._is_orthogonal_drag_edge(self.edge, w, h):
                 self.neck_edge = self.edge
                 self.neck_s.snap(0)
                 self.neck_s.to(1, 520, 1.0)
@@ -1354,11 +1401,11 @@ class Island(QtWidgets.QWidget):
         if self.mode == "drag":
             if self.neck_edge:
                 gn = self._gap_to(self.neck_edge, body, self._line(self.neck_edge))
-                if gn > BREAK:
+                if gn > BREAK or self._is_orthogonal_drag_edge(self.neck_edge, w, h):
                     self._break_neck()
             if not self.neck_edge:
                 e, g = self._nearest_edge(body)
-                if g < JOIN:
+                if g < JOIN and not self._is_orthogonal_drag_edge(e, w, h):
                     self.neck_edge = e
                     self.neck_s.snap(0)
                     self.neck_s.to(1, 520, 1.0)
@@ -1413,7 +1460,8 @@ class Island(QtWidgets.QWidget):
         fillet = FILLET
         if self.mode == "anchored" and not self.expanded:
             fillet *= 1.0 + 0.07 * math.sin(t_now * 1.7)            # 常态：圆角轻微"呼吸"
-        fillet += min(12.0, (abs(self.sw.v) + abs(self.sh.v)) * 0.012)   # 形变越快，液面拉得越开
+        max_fillet_boost = 3.5 if (self.edge in ("left", "right") and not self.expanded) else 8.0
+        fillet += min(max_fillet_boost, (abs(self.sw.v) + abs(self.sh.v)) * 0.010)
 
         path = QtGui.QPainterPath()
         neck = None
@@ -2570,9 +2618,6 @@ class Island(QtWidgets.QWidget):
                         self.resumed_from_sleep.emit()
 
                     QtCore.QTimer.singleShot(0, _on_resume)
-            elif msg.message == WM_DEVICECHANGE:
-                if int(msg.wParam) == DBT_DEVNODES_CHANGED:
-                    QtCore.QTimer.singleShot(0, self.device_changed.emit)
             elif msg.message in (WM_DISPLAYCHANGE, WM_DPICHANGED):
                 def _on_display_change():
                     self._on_screens_changed()

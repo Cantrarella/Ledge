@@ -12,7 +12,6 @@ from ..core.config import ConfigDraft, cfg
 from ..core.memory import trim_working_set
 from .settings import (
     AboutSettingsPage,
-    BatterySettingsPage,
     DataSettingsPage,
     GeneralSettingsPage,
     IslandPetSettingsPage,
@@ -111,7 +110,6 @@ LEAF_TO_GROUP: dict[str, tuple[str, str]] = {
     "weather": ("weather", "weather"),
     "quota": ("ai_content", "quota"),
     "subtitles": ("ai_content", "subtitles"),
-    "battery": ("battery", "battery"),
     "tools_life": ("tools_life", "tools"),
     "tools": ("tools_life", "tools"),
     "life": ("tools_life", "life"),
@@ -368,7 +366,6 @@ class SettingsWindow(QtWidgets.QWidget):
         mail_pg = MailAccountsSettingsPage(ctx, self)
         weather_pg = WeatherSettingsPage(ctx, self)
         quota_pg = QuotaSettingsPage(ctx, self)
-        bat_pg = BatterySettingsPage(ctx, self)
         sub_pg = SubtitlesSettingsPage(ctx, self)
         tools_pg = ToolsSettingsPage(ctx, self)
         life_pg = LifeSettingsPage(ctx, self)
@@ -383,7 +380,6 @@ class SettingsWindow(QtWidgets.QWidget):
             mail_pg,
             weather_pg,
             quota_pg,
-            bat_pg,
             sub_pg,
             tools_pg,
             life_pg,
@@ -432,14 +428,13 @@ class SettingsWindow(QtWidgets.QWidget):
             lambda k: about_pg.load_from_draft(self.draft) if k == "about" else None
         )
 
-        # 一级导航固定 8 项：外观与岛体、页面与导航、消息与邮件、天气、AI 与字幕、设备电量、工具与生活、数据与关于
+        # 一级导航固定 7 项：外观与岛体、页面与导航、消息与邮件、天气、AI 与字幕、工具与生活、数据与关于
         self._group_specs: list[tuple[str, str, str, QtWidgets.QWidget]] = [
             ("appearance", G.SLIDERS, "外观与岛体", grp_appearance),
             ("pages", G.APPS, "页面与导航", nav_pg),
             ("messages", G.MAIL, "消息与邮件", grp_messages),
             ("weather", G.SUN, "天气", weather_pg),
             ("ai_content", G.CPU, "AI 与字幕", grp_ai),
-            ("battery", G.BOLT, "设备电量", bat_pg),
             ("tools_life", G.CLIP, "工具与生活", grp_tools_life),
             ("data_about", G.GEAR, "数据与关于", grp_data_about),
         ]
@@ -495,8 +490,8 @@ class SettingsWindow(QtWidgets.QWidget):
         bind_theme_context(self, settings_theme)
         _bind_theme_slot(self, self._apply_window_style)
         self._apply_window_style()
-        self.switch_category(initial_category or "general")
         self._load_all_from_draft()
+        self.switch_category(initial_category or "general")
         self.setUpdatesEnabled(True)
 
     @classmethod
@@ -511,10 +506,12 @@ class SettingsWindow(QtWidgets.QWidget):
             cls._instance = cls(ctx=ctx, initial_category=category or "general")
         else:
             cls._instance.ctx = ctx
-            # 仅在窗口已关闭（隐藏待回收）时重载当前生效配置；若窗口仍打开（含遮挡或最小化），保留未保存修改
+            # 仅在窗口已关闭（隐藏待回收）时重载当前生效配置并重置回目标分类（无指定时回第一页常规）；
+            # 若窗口仍打开（含遮挡或最小化），保留当前浏览页与未保存修改
             if not was_open:
                 cls._instance.reload_draft_from_config()
-            if category:
+                cls._instance.switch_category(category or "general")
+            elif category:
                 cls._instance.switch_category(category)
         if category == "quota" and account_id:
             quota_pg = next(
@@ -638,11 +635,7 @@ class SettingsWindow(QtWidgets.QWidget):
     def _on_idle_release(self):
         if SettingsWindow._instance is not self or self.isVisible() or self._saving:
             return
-        try:
-            if self.is_dirty():
-                return
-        except Exception:
-            return
+        # 窗口在 closeEvent 时已完成确认或丢弃未保存修改；隐藏期间不再受后台自动刷新时间戳干扰，按时回收实例
         SettingsWindow._instance = None
         self.deleteLater()
         QtCore.QTimer.singleShot(120, lambda: trim_working_set(collect_gc=True))
@@ -688,7 +681,16 @@ class SettingsWindow(QtWidgets.QWidget):
                         pg.load_from_draft(self.draft)  # type: ignore[attr-defined]
 
     def _sync_lazy_page_baseline(self, pg: QtWidgets.QWidget):
-        """懒加载页面首次构建后，将其初始加载值同步到基线字典，避免因默认值归一化误报未保存修改。"""
+        """懒加载页面首次构建后，确保已载入当前草稿值，再将其归一化后的控件状态同步到基线字典。"""
+        if not getattr(pg, "_draft_loaded", False):
+            load_fn = getattr(pg, "load_from_draft", None)
+            if callable(load_fn):
+                was_blocked = pg.blockSignals(True)
+                try:
+                    load_fn(self.draft)
+                    pg._draft_loaded = True  # type: ignore[attr-defined]
+                finally:
+                    pg.blockSignals(was_blocked)
         save_fn = getattr(pg, "save_to_draft", None)
         if not callable(save_fn):
             return
@@ -710,6 +712,7 @@ class SettingsWindow(QtWidgets.QWidget):
             for pg in self.leaf_pages:
                 if getattr(pg, "_built", True):
                     pg.load_from_draft(self.draft)
+                    pg._draft_loaded = True  # type: ignore[attr-defined]
                 else:
                     pg.defer_load_draft(self.draft)  # type: ignore[attr-defined]
             self._baseline_dict = self.collect_to_draft().to_dict()
@@ -948,8 +951,6 @@ class SettingsWindow(QtWidgets.QWidget):
             finally:
                 if quota_mgr is not None and hasattr(quota_mgr, "set_commit_sync_suppressed"):
                     quota_mgr.set_commit_sync_suppressed(False)
-            if getattr(self.ctx, "battery", None) is not None:
-                self.ctx.battery.apply_config()
 
             for pg in self.leaf_pages:
                 pg.clear_errors()
@@ -960,6 +961,9 @@ class SettingsWindow(QtWidgets.QWidget):
 
             settings_theme.set_mode(self.cfg_obj.get("settings_window.theme", "light"))
             self.draft = self.cfg_obj.create_draft()
+            for pg in self.leaf_pages:
+                if not getattr(pg, "_built", True):
+                    pg.defer_load_draft(self.draft)  # type: ignore[attr-defined]
             if isl_pg is not None and getattr(isl_pg, "_built", False):
                 self._loading = True
                 try:

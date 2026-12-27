@@ -217,8 +217,6 @@ def main():
     ctx.health = HealthReminderService(ctx.water, ctx.todo)
     from .live.service import LiveService
     ctx.live = LiveService()
-    from .services.battery import BatteryService
-    ctx.battery = BatteryService()
     ctx.notify.controller.set_focuser(ctx.windows.activate)
     ctx.windows.notice.connect(lambda t: ctx.island and ctx.island.activity({"glyph": _G().MESSAGE, "title": t}, 5.0))
     ctx.island = None
@@ -237,6 +235,20 @@ def main():
     island = Island(registry.visible_pages(), peak_fn=peak, registry=registry)
     ctx.island = island
     compact = island.compact
+
+    def _is_page_visible(page_key: str) -> bool:
+        vis = cfg.get("pages.visible")
+        if isinstance(vis, dict):
+            return bool(vis.get(page_key, True))
+        return True
+
+    deferred_ui_state: dict = {
+        "media": None,
+        "cover": None,
+        "has_cover": False,
+        "muted": None,
+        "weather": None,
+    }
 
     # ---------------- 媒体 ----------------
     media_st = {"key": None, "lyr": None, "prev_view": None, "playing": False}
@@ -269,12 +281,14 @@ def main():
     back_timer.timeout.connect(back_to_view)
 
     def on_media(m):
+        deferred_ui_state["media"] = m
         compact.set_media(m)
-        P["home"].media.set_media(m)
+        if _is_page_visible("home") and "home" in P:
+            P["home"].media.set_media(m)
         update_lyrics(m)
         playing = bool(m.get("playing") and m.get("title"))
         key = (m.get("app_id"), m.get("title"), m.get("artist"))
-        if cfg.get("media.auto_show", True):
+        if cfg.get("media.auto_show", True) and not ctx.live.running:
             if playing and (not media_st["playing"] or key != media_st["key"]):
                 back_timer.stop()
                 if compact.view in ("clock", "pet"):
@@ -287,8 +301,11 @@ def main():
     ctx.media.changed.connect(on_media)
 
     def on_cover(img):
+        deferred_ui_state["cover"] = img
+        deferred_ui_state["has_cover"] = True
         compact.set_cover(img)
-        P["home"].media.set_cover(img)
+        if _is_page_visible("home") and "home" in P:
+            P["home"].media.set_cover(img)
         island.update()
         island._kick()
     ctx.media.cover_changed.connect(on_cover)
@@ -297,7 +314,9 @@ def main():
     vol_state = {"init": True, "last": None}
 
     def on_volume(v, muted):
-        P["home"].set_muted(muted)
+        deferred_ui_state["muted"] = muted
+        if _is_page_visible("home") and "home" in P:
+            P["home"].set_muted(muted)
         key = (round(v, 3), muted)
         if vol_state["init"]:
             vol_state["init"] = False
@@ -336,7 +355,8 @@ def main():
     # ---------------- 消息提醒 ----------------
     def on_notified(n):
         compact.pet.react("surprise")
-        P["home"].pet.face.react("surprise")
+        if _is_page_visible("home") and "home" in P:
+            P["home"].pet.face.react("surprise")
 
     def on_banner_changed(ev):
         if ev is None:
@@ -399,7 +419,9 @@ def main():
 
     # ---------------- 天气 ----------------
     def on_weather(d):
-        P["weather"].set_data(d)
+        deferred_ui_state["weather"] = d
+        if _is_page_visible("weather") and "weather" in P:
+            P["weather"].set_data(d)
         if d.get("ok") or d.get("temp") is not None:
             g, fam = weather_glyph(d.get("icon"))
             compact.weather = (g, f"{round(d.get('temp', 0))}°", fam, d.get("icon") or "")
@@ -407,47 +429,56 @@ def main():
     ctx.weather.updated.connect(on_weather)
 
     # ---------------- 实时字幕：收起态显示最新一句 ----------------
-    # 收起态两行显示：上面日语、下面中文；有人说话时优先显示，安静几秒后回到原视图（不打断音乐）
-    sub_st = {"sid": None}
+    # 收起态紧凑两行显示（上日语、下中文）；无台词空档缩回安静的“聆听待命”窄胶囊，全程不与视频播放态打架
+    sub_st = {"sid": None, "final_done": False}
+
+    def _sub_bilingual() -> bool:
+        return bool(cfg.get("live.translate.enabled", True))
 
     def on_partial(jp):
         if jp:
-            compact.set_sub(jp=jp)
+            if sub_st["final_done"]:
+                sub_st["final_done"] = False
+                sub_st["sid"] = None
+                compact.set_sub(jp=jp, zh="")
+            else:
+                compact.set_sub(jp=jp)
             island._kick()
 
     def on_segment(sid, jp):
-        if sid != sub_st["sid"]:
-            sub_st["sid"] = sid
-        compact.set_sub(jp=jp)
+        is_new = (sid != sub_st["sid"])
+        sub_st["sid"] = sid
+        sub_st["final_done"] = True
+        prev_jp = compact.sub_jp or ""
+        if is_new and (not prev_jp or not jp.startswith(prev_jp[:min(4, len(prev_jp))])):
+            compact.set_sub(jp=jp, zh="…" if _sub_bilingual() else "")
+        else:
+            compact.set_sub(jp=jp)
         island._kick()
 
-    def on_zh(sid, zh):
-        if zh:
+    def on_live_zh(sid, zh):
+        if zh and not sub_st["final_done"]:
+            compact.set_sub(zh=zh)
+            island._kick()
+
+    def on_final_zh(sid, zh):
+        # 仅接受当前正在显示的这一句的译文；上一位说话人迟到的译文绝不能覆盖新台词
+        if zh and sub_st["sid"] is not None and sid == sub_st["sid"]:
             compact.set_sub(zh=zh)
             island._kick()
 
     def on_running(on):
-        compact.set_sub_running(on)
+        sub_st["sid"] = None
+        sub_st["final_done"] = False
+        compact.set_sub_running(on, bilingual=_sub_bilingual())
         island._kick()
     ctx.live.partial.connect(on_partial)
     ctx.live.segment.connect(on_segment)
-    ctx.live.live_zh.connect(on_zh)
-    ctx.live.final_zh.connect(on_zh)
+    ctx.live.live_zh.connect(on_live_zh)
+    ctx.live.final_zh.connect(on_final_zh)
     ctx.live.running_changed.connect(on_running)
     island.play_pause_requested.connect(lambda: ctx.media.play_pause())
     ctx.live.error.connect(lambda m: island.activity({"glyph": G.LIVE, "title": "实时字幕", "sub": m}, 4))
-    ctx.battery.low_battery.connect(
-        lambda _id, name, pct, _k: island.activity(
-            {"glyph": G.BOLT, "title": f"{name} 电量低", "sub": f"剩余 {pct}%，请及时充电", "color": "#f87171"},
-            5.0,
-        )
-    )
-    ctx.battery.full_battery.connect(
-        lambda _id, name, _k: island.activity(
-            {"glyph": G.BOLT, "title": f"{name} 已充满", "sub": "电量 100%，可拔掉电源", "color": "#34d399"},
-            5.0,
-        )
-    )
 
     # ---------------- 生活提醒事件（岛内队列：water/sit 使用主题 SVG 图标；todo 保持不变） ----------------
     def on_life_reminder(kind: str, title: str, sub: str):
@@ -489,12 +520,7 @@ def main():
             ctx.mail_monitor.apply_config()
         except Exception:
             pass
-        try:
-            ctx.battery.on_system_resume()
-        except Exception:
-            pass
     island.resumed_from_sleep.connect(on_resume_from_sleep)
-    island.device_changed.connect(ctx.battery.on_device_changed)
 
     # ---------------- 菜单 / 托盘 / 设置窗口 ----------------
     def open_settings(category: str | None = None, account_id: str | None = None):
@@ -505,17 +531,30 @@ def main():
     cycle_timer = QtCore.QTimer(app)
 
     def sync_page_services(initial_start: bool = False):
-        """按 pages.visible 联动启停纯页面型后台服务，避免隐藏页面后定时器和监听继续空转。"""
+        """按 pages.visible 联动启停页面型后台服务（含邮箱 IMAP 监控与实时字幕释放），并回填重新开启页面的缓存状态。"""
         vis = cfg.get("pages.visible") or {}
         if not isinstance(vis, dict):
             vis = {}
-        weather_active = bool(vis.get("weather", True)) or bool(cfg.get("island.compact_weather", True))
+        home_active = bool(vis.get("home", True))
+        mail_active = bool(vis.get("mail", True))
+        trans_active = bool(vis.get("trans", True))
+        weather_vis = bool(vis.get("weather", True))
+        weather_active = weather_vis or bool(cfg.get("island.compact_weather", True))
         quota_active = bool(vis.get("quota", True))
         tools_active = bool(vis.get("tools", True))
-        battery_active = bool(vis.get("battery", True)) and bool(cfg.get("battery.enabled", True))
         health_active = bool(vis.get("life", True)) and (
             bool(cfg.get("life.water_remind", True)) or bool(cfg.get("life.sit_remind", True))
         )
+
+        # 邮箱页关闭显示时，彻底停掉后台 IMAP 监控线程
+        ctx.mail_monitor.set_active(mail_active)
+
+        # 实时字幕页关闭显示时，若仍在后台聆听或下载模型，立即自动停止以释放数百 MB 模型内存与音频线程
+        if not trans_active:
+            if ctx.live.downloading and ctx.live._dl is not None:
+                ctx.live._dl.cancel()
+            if ctx.live.running:
+                ctx.live.stop()
 
         if initial_start:
             ctx.quota._page_active = quota_active
@@ -527,14 +566,17 @@ def main():
         else:
             ctx.weather.set_active(weather_active)
             ctx.quota.set_active(quota_active)
-
-        if battery_active:
-            if not getattr(ctx.battery, "_started", False):
-                ctx.battery.start()
-            elif not initial_start:
-                ctx.battery.apply_config()
-        else:
-            ctx.battery.stop()
+            if home_active and "home" in P:
+                if deferred_ui_state["media"] is not None:
+                    P["home"].media.set_media(deferred_ui_state["media"])
+                if deferred_ui_state["has_cover"]:
+                    P["home"].media.set_cover(deferred_ui_state["cover"])
+                if deferred_ui_state["muted"] is not None:
+                    P["home"].set_muted(deferred_ui_state["muted"])
+            if weather_vis and "weather" in P:
+                P["weather"].flush_pending()
+                if deferred_ui_state["weather"] is not None:
+                    P["weather"].set_data(deferred_ui_state["weather"])
 
         if health_active:
             ctx.health.start()
@@ -549,6 +591,8 @@ def main():
     def apply_runtime_config(show_toast: bool = False):
         island_theme.set_mode(cfg.get("island.theme", "auto"))
         settings_theme.set_mode(cfg.get("settings_window.theme", "light"))
+        if ctx.live.running:
+            compact.sub_bilingual = _sub_bilingual()
         compact.set_clock_appearance(
             style=cfg.get("island.clock_style", "minimal"),
             color=cfg.get("island.clock_color", "white"),
@@ -684,8 +728,7 @@ def main():
 
     # ---------------- 启动 ----------------
     island.show()
-    for s in (ctx.media, ctx.audio, ctx.windows, ctx.notify,
-              ctx.mail_monitor):
+    for s in (ctx.media, ctx.audio, ctx.windows, ctx.notify):
         try:
             if hasattr(s, "start"):
                 s.start()
@@ -711,7 +754,6 @@ def main():
         ctx.mail_monitor.stop()
         ctx.mail.shutdown()
         ctx.quota.stop()
-        ctx.battery.stop()
         for s in (ctx.media, ctx.audio, ctx.notify,
                   ctx.weather, ctx.clipboard, ctx.health):
             try:

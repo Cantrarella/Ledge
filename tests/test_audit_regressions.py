@@ -114,7 +114,7 @@ def test_02_settings_cancel_blocked_while_saving_preserves_pending_and_draft(tmp
     creds = InMemoryCredentialStore()
     mail_mgr = MailAccountManager(config_obj=local_cfg, cred_store=creds, body_cache=LocalMailBodyCache(tmp_path / "mc"))
     quota_mgr = QuotaManager(config_obj=local_cfg, cred_store=creds, cache=LocalQuotaCache(tmp_path / "qc.json"))
-    ctx = SimpleNamespace(mail=mail_mgr, quota=quota_mgr, live=None, battery=None)
+    ctx = SimpleNamespace(mail=mail_mgr, quota=quota_mgr, live=None)
 
     win = SettingsWindow(ctx=ctx, config_obj=local_cfg)
     try:

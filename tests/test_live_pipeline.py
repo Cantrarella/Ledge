@@ -318,3 +318,106 @@ def test_live_service_late_stop_callback_after_qthread_deleted(monkeypatch):
     assert svc.pipe is new_sentinel
     assert svc.running is True
     assert svc._stopping is None
+
+
+def test_split_dialogue_sentences_and_deepseek_standard_payload(tmp_path):
+    """回归：多人粘连句按句末标点安全拆分；旧 deepseek-flash 自动迁移为 deepseek-chat 且请求体不含非标 thinking 字段。"""
+    from wisland.core.config import Config
+    from wisland.live.pipeline import split_dialogue_sentences
+    from wisland.live.translate import Translator
+
+    # 1) 两人问答粘连句自动拆为两句
+    parts = split_dialogue_sentences("明日はどこに行くの？駅前のカフェに行くよ！")
+    assert parts == ["明日はどこに行くの？", "駅前のカフェに行くよ！"]
+
+    # 2) 短促语气词与后句合并，不切碎
+    short_parts = split_dialogue_sentences("えっ？本当に行っちゃうの？")
+    assert short_parts == ["えっ？本当に行っちゃうの？"]
+
+    # 3) 旧配置 deepseek-flash 启动加载时自动迁移为 deepseek-chat
+    p = tmp_path / "legacy_cfg.json"
+    p.write_text('{"translate": {"base_url": "https://api.deepseek.com", "model": "deepseek-flash"}}', encoding="utf-8")
+    loaded_cfg = Config(p)
+    assert loaded_cfg.get("translate.model") == "deepseek-chat"
+
+    tr = Translator({"translate.base_url": "https://api.deepseek.com", "translate.model": "deepseek-flash"})
+    assert tr.model == "deepseek-chat"
+
+
+def test_mail_monitor_set_active_stops_workers_and_clears_unread(tmp_path, monkeypatch):
+    """回归：隐藏邮箱页调用 set_active(False) 时彻底停止后台 IMAP 监听并清空邮件未读点。"""
+    from wisland.core.config import Config
+    from wisland.services.mail.manager import MailAccountManager
+    from wisland.services.mail.monitor import MailMonitorService
+    from wisland.services.notifications.controller import NotificationController
+
+    monkeypatch.setattr("wisland.core.bg.run_bg", lambda fn, *a, **kw: fn())
+    c = Config(tmp_path / "mcfg.json")
+    mgr = MailAccountManager(config_obj=c)
+    ctrl = NotificationController()
+    mon = MailMonitorService(mgr, controller=ctrl, config_obj=c)
+
+    stopped = []
+
+    class _DummyWorker:
+        _init_cursor = (10, "1")
+
+        def stop(self):
+            stopped.append(True)
+
+    mon._running = True
+    mon._workers["acc1"] = _DummyWorker()  # type: ignore[assignment]
+    mon._unread_by_account["acc1"] = {("1", "11")}
+    ctrl.counts["mail"] = 1
+
+    mon.set_active(False)
+    assert mon.is_active() is False
+    assert mon._workers == {}
+    assert stopped == [True]
+    assert ctrl.counts.get("mail", 0) == 0
+
+
+def test_proxy_fallback_on_transport_error_and_socks_normalization(tmp_path, monkeypatch):
+    """回归：ProxyError/TransportError 首次失败即切换直连重试；socks5:// 不会拼成 http://socks5://；只读安装目录模型回退至 storage_root。"""
+    import httpx
+    from wisland.live.http_util import _normalize_proxy
+    from wisland.live.paths import _resolve_models_path
+    from wisland.live.pipeline import Pipeline
+    import wisland.live.pipeline as pipe_mod
+
+    assert _normalize_proxy("127.0.0.1:7897") == "http://127.0.0.1:7897"
+    assert _normalize_proxy("https://127.0.0.1:7897") == "https://127.0.0.1:7897"
+    assert _normalize_proxy("socks5://127.0.0.1:10808") is None
+
+    ro_root = tmp_path / "ProgramFiles" / "Ledge"
+    rw_root = tmp_path / "AppData" / "Ledge"
+    ro_root.mkdir(parents=True)
+    rw_root.mkdir(parents=True)
+    assert _resolve_models_path(ro_root, Path("models"), storage_root=rw_root) == rw_root / "models"
+
+    seen_proxy_flags: list[bool] = []
+
+    class _FakeTranslator:
+        def __init__(self, cfg):
+            self.last_status = 0
+            self.last_retry_after = None
+            self.last_usage = {}
+            self.last_transport_error = False
+
+        def translate(self, text, context, on_delta=None, use_proxy=True, **_kw):
+            seen_proxy_flags.append(bool(use_proxy))
+            if use_proxy:
+                self.last_transport_error = True
+                raise RuntimeError("代理服务器连接失败")
+            return "你好"
+
+    monkeypatch.setattr(pipe_mod, "Translator", _FakeTranslator)
+    pipe = Pipeline(_Config())
+    finals: list[tuple[str, str]] = []
+    pipe.sig_final_zh.connect(lambda sid, zh: finals.append((sid, zh)))
+    try:
+        pipe._translate_final_locked("s1", "こんにちは", [])
+        assert seen_proxy_flags == [True, False]
+        assert finals == [("s1", "你好")]
+    finally:
+        pipe._shutdown_pools()

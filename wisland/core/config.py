@@ -14,19 +14,42 @@ from pathlib import Path
 from PySide6 import QtCore
 
 ROOT = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2]
-CONFIG_PATH = ROOT / "config.json"
-DATA_DIR = ROOT / "data"
-DATA_DIR.mkdir(exist_ok=True)
+
+
+def _resolve_storage_root(app_root: Path) -> Path:
+    """优先使用程序所在目录；若打包版被安装到无写权限受保护目录（如 Program Files），回退至 %APPDATA%\\Ledge。"""
+    probe = app_root / f".ledge_write_probe.{os.getpid()}"
+    try:
+        app_root.mkdir(parents=True, exist_ok=True)
+        probe.write_bytes(b"")
+        probe.unlink(missing_ok=True)
+        return app_root
+    except OSError:
+        fallback = Path(os.environ.get("APPDATA") or Path.home()) / "Ledge"
+        fallback.mkdir(parents=True, exist_ok=True)
+        src_cfg = app_root / "config.json"
+        dst_cfg = fallback / "config.json"
+        if src_cfg.is_file() and not dst_cfg.exists():
+            try:
+                dst_cfg.write_bytes(src_cfg.read_bytes())
+            except OSError:
+                pass
+        return fallback
+
+
+STORAGE_ROOT = _resolve_storage_root(ROOT) if getattr(sys, "frozen", False) else ROOT
+CONFIG_PATH = STORAGE_ROOT / "config.json"
+DATA_DIR = STORAGE_ROOT / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 DEFAULTS: dict = {
     "schema_version": 2,
     "pages": {
-        "order": ["home", "mail", "quota", "battery", "weather", "trans", "tools", "life"],
+        "order": ["home", "mail", "quota", "weather", "trans", "tools", "life"],
         "visible": {
             "home": True,
             "mail": True,
             "quota": True,
-            "battery": True,
             "weather": True,
             "trans": True,
             "tools": True,
@@ -132,7 +155,7 @@ DEFAULTS: dict = {
     "translate": {
         "api_key": "",
         "base_url": "https://api.deepseek.com",
-        "model": "deepseek-flash",
+        "model": "deepseek-chat",
         "import_from": "",           # 可选：从另一个 JSON 配置的 translate.api_key 读取 Key
     },
     "apps": {
@@ -157,21 +180,12 @@ DEFAULTS: dict = {
         "refresh_minutes": 3,
         "accounts": [],
     },
-    "battery": {
-        "enabled": True,
-        "poll_interval_s": 60,
-        "low_notify": True,
-        "low_threshold": 20,
-        "full_notify": True,
-        "aliases": {},
-        "hidden": [],
-    },
     "live": {
         "models_dir": "models",     # parakeet-ja-0.6b-int8/ 与 silero_vad.onnx 所在目录
         "audio": {"source": "loopback", "device": "", "block_ms": 80},
-        "vad": {"threshold": 0.4, "min_silence_ms": 350, "min_speech_ms": 200, "max_segment_s": 10},
+        "vad": {"threshold": 0.48, "min_silence_ms": 240, "min_speech_ms": 180, "max_segment_s": 7},
         "asr": {"partial": True, "draft_mode": "rolling", "draft_interval_ms": 500, "draft_threads": 4,
-                "final_engine": "parakeet", "final_threads": 6, "max_segment_s": 10, "context_prompt": False},
+                "final_engine": "parakeet", "final_threads": 6, "max_segment_s": 7, "context_prompt": False},
         "translate": {"enabled": True, "live": True, "live_min_interval_ms": 900, "live_min_new_chars": 4,
                       "context_lines": 3},
     },
@@ -190,7 +204,8 @@ VALID_CLOCK_COLORS = ("white", "amber", "cyan", "pink", "lime", "cover", "custom
 VALID_SPOTLIGHT_STYLES = ("constellation", "soft")
 VALID_AUDIO_SOURCES = ("loopback", "mic")
 VALID_QUOTA_PROVIDERS = ("deepseek", "workbuddy", "gemini", "grok_bot", "codex")
-REGISTERED_PAGE_KEYS = ("home", "mail", "quota", "battery", "weather", "trans", "tools", "life")
+REGISTERED_PAGE_KEYS = ("home", "mail", "quota", "weather", "trans", "tools", "life")
+_DEPRECATED_PAGE_KEYS = {"msg", "battery"}
 _MOD_NAMES = {"alt", "ctrl", "control", "shift", "win"}
 
 
@@ -270,7 +285,7 @@ def validate_config(raw: dict, strict: bool = True) -> tuple[bool, list[str], di
         if isinstance(raw_order, list):
             seen: list[str] = []
             for k in raw_order:
-                if isinstance(k, str) and k != "msg" and k not in seen:
+                if isinstance(k, str) and k not in _DEPRECATED_PAGE_KEYS and k not in seen:
                     seen.append(k)
             pgs["order"] = seen or list(DEFAULTS["pages"]["order"])
 
@@ -283,7 +298,8 @@ def validate_config(raw: dict, strict: bool = True) -> tuple[bool, list[str], di
         if isinstance(raw_vis, dict):
             raw_user_vis = (raw.get("pages") or {}).get("visible") if isinstance(raw.get("pages"), dict) else None
             vis_out = copy.deepcopy(raw_user_vis) if isinstance(raw_user_vis, dict) else copy.deepcopy(raw_vis)
-            vis_out.pop("msg", None)
+            for dep_k in _DEPRECATED_PAGE_KEYS:
+                vis_out.pop(dep_k, None)
             for k, v in list(vis_out.items()):
                 if not isinstance(v, bool):
                     _err(f"pages.visible.{k} 必须是布尔值")
@@ -301,6 +317,9 @@ def validate_config(raw: dict, strict: bool = True) -> tuple[bool, list[str], di
         _err("island 配置必须是对象")
         merged["island"] = copy.deepcopy(DEFAULTS["island"])
         isl = merged["island"]
+    for tab_k in ("default_tab", "last_tab"):
+        if isl.get(tab_k) in _DEPRECATED_PAGE_KEYS:
+            isl[tab_k] = "home"
 
     # edge
     edge = isl.get("edge", "top")
@@ -539,6 +558,18 @@ def validate_config(raw: dict, strict: bool = True) -> tuple[bool, list[str], di
                 for x in raw_accs if isinstance(x, dict)
             ]
 
+    # translate（自动迁移旧版遗留的官方 api.deepseek.com + deepseek-flash 无效模型组合）
+    trn = merged.get("translate")
+    if not isinstance(trn, dict):
+        if strict:
+            _err("translate 配置必须是对象")
+        merged["translate"] = copy.deepcopy(DEFAULTS["translate"])
+    else:
+        b_url = str(trn.get("base_url") or "").strip().lower()
+        mdl = str(trn.get("model") or "").strip()
+        if mdl in ("", "deepseek-flash", "deepseek-v4-pro") and ("api.deepseek.com" in b_url or not b_url):
+            trn["model"] = "deepseek-chat"
+
     # live
     lv = merged.get("live")
     if not isinstance(lv, dict):
@@ -610,29 +641,8 @@ def validate_config(raw: dict, strict: bool = True) -> tuple[bool, list[str], di
             else:
                 lf[lk] = f"{int(parts[0]):02d}:{int(parts[1]):02d}"
 
-    # battery
-    bt = merged.get("battery")
-    if not isinstance(bt, dict):
-        _err("battery 配置必须是对象")
-        merged["battery"] = copy.deepcopy(DEFAULTS["battery"])
-    else:
-        bt["enabled"] = bool(bt.get("enabled", True))
-        bt["low_notify"] = bool(bt.get("low_notify", True))
-        bt["full_notify"] = bool(bt.get("full_notify", True))
-        p_sec = bt.get("poll_interval_s", 60)
-        if not isinstance(p_sec, (int, float)) or isinstance(p_sec, bool) or not (15 <= int(p_sec) <= 300):
-            bt["poll_interval_s"] = 60
-        else:
-            bt["poll_interval_s"] = int(p_sec)
-        l_th = bt.get("low_threshold", 20)
-        if not isinstance(l_th, (int, float)) or isinstance(l_th, bool) or not (5 <= int(l_th) <= 50):
-            bt["low_threshold"] = 20
-        else:
-            bt["low_threshold"] = int(l_th)
-        if not isinstance(bt.get("aliases"), dict):
-            bt["aliases"] = {}
-        if not isinstance(bt.get("hidden"), list):
-            bt["hidden"] = []
+    # 清理已移除的设备电量模块遗留顶层配置
+    merged.pop("battery", None)
 
     # quota
     qt = merged.get("quota")
@@ -782,10 +792,6 @@ class Config(QtCore.QObject):
                     combined[k] = _merge(combined[k], v)
                 else:
                     combined[k] = copy.deepcopy(v)
-            # 动态键值映射字段（如设备别名）以草稿整体为准，避免被旧键递归合并恢复
-            if isinstance(raw.get("battery"), dict) and "aliases" in raw["battery"]:
-                if isinstance(combined.get("battery"), dict):
-                    combined["battery"]["aliases"] = copy.deepcopy(raw["battery"]["aliases"])
         return validate_config(combined, strict=strict)
 
     def commit_draft(self, draft_or_dict: ConfigDraft | dict, strict: bool = True, emit_changed: bool = True) -> tuple[bool, list[str]]:

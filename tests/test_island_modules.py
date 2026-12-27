@@ -287,3 +287,188 @@ def test_spotlight_settings_config_and_general_page():
     assert draft.get("island.spotlight_enabled") is False
     assert draft.get("island.spotlight_style") == "soft"
     assert draft.get("island.spotlight_radius") == 140
+
+
+def test_settings_window_lazy_init_preserves_theme_and_spotlight(tmp_path):
+    """回归：SettingsWindow 初始化懒加载常规页时，不得将已保存的岛体皮肤重置为 auto 或将聚光灯开关洗回 False。"""
+    from PySide6 import QtWidgets
+    from wisland.core.config import Config
+    from wisland.ui.settings.general import GeneralSettingsPage
+    from wisland.ui.settings_window import SettingsWindow
+
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    cfg_path = tmp_path / "config.json"
+    custom_cfg = Config(cfg_path)
+    custom_cfg.set("island.theme", "dark", save=False)
+    custom_cfg.set("island.spotlight_enabled", True, save=False)
+    custom_cfg.set("island.spotlight_style", "soft", save=False)
+    custom_cfg.set("island.spotlight_radius", 200, save=True)
+
+    win = SettingsWindow(ctx=None, config_obj=custom_cfg, initial_category="general")
+    try:
+        gen_pg = next(pg for pg in win.leaf_pages if isinstance(pg, GeneralSettingsPage))
+        assert gen_pg.cb_theme.current_value() == "dark"
+        assert gen_pg.sw_spotlight.isChecked() is True
+        assert gen_pg.cb_spotlight_style.current_value() == "soft"
+        assert gen_pg.sp_spotlight_radius.value() == 200
+        assert win.is_dirty() is False
+
+        # 切换到其他分类修改设置并保存后，常规页的皮肤与聚光灯配置依然完整保留在磁盘上
+        win.switch_category("weather")
+        win.draft.set("weather.interval_min", 30)
+        assert win.save_settings() is True
+
+        reloaded = Config(cfg_path)
+        assert reloaded.get("island.theme") == "dark"
+        assert reloaded.get("island.spotlight_enabled") is True
+        assert reloaded.get("island.spotlight_style") == "soft"
+        assert reloaded.get("island.spotlight_radius") == 200
+    finally:
+        win.close()
+        win.deleteLater()
+
+
+def test_subtitle_compact_dimensions_sub_idle_suppresses_media_and_side_drag_clamp():
+    """回归：500×46 紧凑字幕尺寸、无台词 7s 后缩回 116×34 聆听待命窄胶囊（压制视频播放态）、以及拖拽边界夹紧与横转竖防方形。"""
+    import time
+    from PySide6 import QtCore, QtWidgets
+    from wisland.ui.compact import H_SUB, H_SUB_WAIT, SUB_HOLD_S, W_SUB_WAIT, W_TEXT
+    from wisland.ui.island import Island
+
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class _DummyPage(QtWidgets.QWidget):
+        key = "home"
+        title = "首页"
+        glyph = "H"
+        island = None
+
+        def preferred_panel_width(self):
+            return 419
+
+        def preferred_panel_height(self):
+            return 140
+
+        def preferred_height(self):
+            return 100
+
+        def on_show(self):
+            pass
+
+        def on_hide(self):
+            pass
+
+    isl = Island([_DummyPage()])
+    try:
+        c = isl.compact
+        c.set_edge("top")
+        c.badges = {}
+        # 模拟后台正在播放视频
+        c.set_media({"has_session": True, "playing": True, "title": "测试日语视频", "artist": "Bilibili"})
+        c.set_view("music")
+        assert c.mode() == "media"
+
+        # 开启实时聆听但尚无台词：立即进入安静的 sub_idle 窄胶囊，压制 media 播放态
+        c.set_sub_running(True, bilingual=True)
+        assert c.layout_state() == ("horizontal", "sub_idle")
+        assert c.size_hint() == (float(W_SUB_WAIT), float(H_SUB_WAIT))
+
+        # 出现双语字幕：固定为 500×46
+        c.set_sub("おはようございます", "早上好")
+        assert c.layout_state() == ("horizontal", "subtitle")
+        assert c.size_hint() == (float(W_TEXT), float(H_SUB)) == (500.0, 46.0)
+
+        # 超过 SUB_HOLD_S 无新台词：缩回 sub_idle 窄胶囊，不跳回 media 视频标题条
+        c.sub_t = time.monotonic() - (SUB_HOLD_S + 0.5)
+        assert c.layout_state() == ("horizontal", "sub_idle")
+        assert c.size_hint() == (float(W_SUB_WAIT), float(H_SUB_WAIT))
+
+        # 关闭聆听后恢复原 media 视图
+        c.set_sub_running(False)
+        assert c.mode() == "media"
+
+        # 单屏右边缘拖拽夹紧：不允许横向胶囊大半截捅出屏幕右边界
+        R = isl._avail()
+        isl.sw.snap(500.0)
+        isl.sh.snap(46.0)
+        clamped = isl._clamp_drag_center(QtCore.QPointF(R.right() + 120.0, R.top() + 40.0), QtCore.QPoint(int(R.right()) - 2, int(R.top()) + 40))
+        assert clamped.x() <= R.right() - 250.0 + 4.5
+        assert isl._is_orthogonal_drag_edge("right", 500.0, 46.0) is True
+    finally:
+        isl.close()
+
+
+def test_settings_reopen_resets_to_general_and_page_gear_routes_context(tmp_path):
+    """回归：设置窗口关闭后从通用入口重开固定回第一页常规，各页面右上角齿轮直达对应设置页，且隐藏期间不受后台时间戳干扰正常回收。"""
+    from types import SimpleNamespace
+    from PySide6 import QtTest, QtWidgets
+    from wisland.core.config import Config
+    from wisland.ui.header import PageHeader
+    from wisland.ui.settings_window import SettingsWindow
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    orig_inst = SettingsWindow._instance
+    SettingsWindow._instance = None
+    try:
+        c = Config(tmp_path / "sw_cfg.json")
+        win = SettingsWindow(ctx=None, config_obj=c, initial_category="quota")
+        SettingsWindow._instance = win
+        win._idle_release_ms = 5000
+        win.show()
+        app.processEvents()
+        assert win.stack.currentWidget().key == "ai_content"
+
+        # 1) 关闭窗口（未过 20s 回收期）后从通用入口 (category=None) 重开：必须重置回第一页 appearance (general)
+        win.close()
+        app.processEvents()
+        assert not win.isVisible()
+        win2 = SettingsWindow.open_instance(ctx=None, category=None)
+        app.processEvents()
+        assert win2 is win
+        assert win.stack.currentWidget().key == "appearance"
+
+        # 2) PageHeader 齿轮根据父页面 key 精准路由到对应设置分类（含 MailPage 嵌套视图中的双 PageHeader）
+        routed: list[str | None] = []
+        ctx = SimpleNamespace(open_settings=lambda cat=None: routed.append(cat))
+        for page_key, expect_cat in (("home", None), ("weather", "weather"), ("trans", "subtitles"), ("tools", "tools")):
+            parent_pg = QtWidgets.QWidget()
+            parent_pg.key = page_key  # type: ignore[attr-defined]
+            hdr = PageHeader(ctx, parent=parent_pg)
+            hdr._open_settings()
+            assert routed[-1] == expect_cat
+            parent_pg.deleteLater()
+
+        mail_owner = QtWidgets.QWidget()
+        mail_owner.key = "mail"  # type: ignore[attr-defined]
+        nested_view = QtWidgets.QWidget(mail_owner)
+        nested_hdr = PageHeader(ctx, parent=nested_view)
+        nested_hdr._open_settings()
+        assert routed[-1] == "mail_accounts"
+        mail_owner.deleteLater()
+
+        # 3) 旧配置中残留的 battery 页面与顶层配置在加载时自动剥离且回退 last_tab
+        legacy_p = tmp_path / "legacy_bat.json"
+        legacy_p.write_text(
+            '{"pages":{"order":["home","battery","mail"],"visible":{"home":true,"battery":true,"mail":true}},'
+            '"island":{"last_tab":"battery"},"battery":{"enabled":true}}',
+            encoding="utf-8",
+        )
+        legacy_c = Config(legacy_p)
+        assert "battery" not in legacy_c.get("pages.order")
+        assert "battery" not in legacy_c.get("pages.visible")
+        assert legacy_c.get("battery") is None
+        assert legacy_c.get("island.last_tab") == "home"
+
+        # 3) 关闭后即使后台修改了 draft/config（模拟自动刷新时间戳），到期后依然正常回收释放实例
+        win._idle_release_ms = 30
+        win.close()
+        app.processEvents()
+        win.draft.set("weather.interval_min", 99)
+        QtTest.QTest.qWait(80)
+        app.processEvents()
+        assert SettingsWindow._instance is None
+    finally:
+        if SettingsWindow._instance is not None:
+            SettingsWindow._instance.close()
+            SettingsWindow._instance.deleteLater()
+        SettingsWindow._instance = orig_inst

@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ..core.config import ROOT, cfg, expand
+from ..core.config import ROOT, STORAGE_ROOT, cfg, expand
 
 
 def models_dir() -> Path:
     p = Path(expand(cfg.get("live.models_dir") or "models"))
-    return p if p.is_absolute() else _resolve_models_path(ROOT, p)
+    return p if p.is_absolute() else _resolve_models_path(ROOT, p, storage_root=STORAGE_ROOT)
 
 
-def _resolve_models_path(root: Path, configured: Path) -> Path:
+def _resolve_models_path(root: Path, configured: Path, storage_root: Path | None = None) -> Path:
     primary = root / configured
     if primary.exists():
         return primary
@@ -21,6 +21,8 @@ def _resolve_models_path(root: Path, configured: Path) -> Path:
         source_models = root.parent.parent / configured
         if source_models.exists():
             return source_models
+    if storage_root is not None and storage_root != root:
+        return storage_root / configured
     return primary
 
 

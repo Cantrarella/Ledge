@@ -1420,11 +1420,11 @@ def test_06_inward_expand_cross_page_vs_intra_page_and_banner_isolation(qt_app):
             isl.expand("home")
             assert not isl.expanded  # 面板放不下时拒止展开，维持 36px 竖条
 
-            # 在 200% 窄屏弹出长双语字幕（原宽 640+12=652，被唯一限宽夹紧到 avail_max_w = 360 - 12 - 13 = 335px）
+            # 在 200% 窄屏弹出长双语字幕（原宽 500+36=536，被唯一限宽夹紧到 avail_max_w = 360 - 12 - 13 = 335px，紧凑高度 46px）
             isl.compact.set_sub_running(True)
             isl.compact.set_sub("長い日本語のリアルタイム字幕テスト文字列です", "这是一段超长的双语实时字幕窄屏限宽与省略测试文本")
             tw_sub, th_sub = isl.target_size()
-            assert tw_sub == 335.0 and th_sub == 60.0
+            assert tw_sub == 335.0 and th_sub == 46.0
             for _ in range(180):
                 isl._tick()
             assert abs(isl.body.width() - 335.0) < 0.5

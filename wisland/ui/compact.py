@@ -35,14 +35,17 @@ H_IDLE = 34
 H_MEDIA = 36
 H_NOTIFY = 36
 H_ACT = 40
-H_SUB = 60          # 实时字幕：上日语、下中文两行
+H_SUB = 46          # 实时字幕：紧凑上下两行（上日语 11.5px、下中文 14px）
+H_SUB_SINGLE = 36   # 仅原文单行字幕高度
+W_SUB_WAIT = 116    # 实时字幕无台词间隙：安静的“聆听待命”窄胶囊宽度
+H_SUB_WAIT = 34     # 实时字幕无台词间隙：安静的“聆听待命”窄胶囊高度
 W_VERT_IDLE = 36
 H_VERT_IDLE = 92
 H_VERT_WEATHER = 136
 H_VERT_BADGE_EXTRA = 12
 _MIN_DISMISS_BANNER_W = 68.0
-SUB_HOLD_S = 7.0    # 最后一句字幕之后保留多久再回到原来的视图
-W_TEXT = 640        # 显示歌词 / 实时字幕时的胶囊宽度（约为普通收起态的 3 倍）
+SUB_HOLD_S = 7.0    # 最后一句字幕之后保留多久再缩回安静的“聆听待命”窄胶囊
+W_TEXT = 500        # 显示实时字幕时的固定紧凑胶囊宽度
 _IDLE_WEATHER_GAP = 9.0
 _NOTIFY_LEFT_INSET = 18.0
 
@@ -351,8 +354,9 @@ class CompactView:
         self._lyr_zoom_font = None
         self._lyr_full_cache: tuple[str, int] = ("", 0)
         self._lyr_word_cache: tuple[str, str, float, float, float] = ("", "", 0.0, 0.0, 0.0)
-        # 实时字幕（收起态两行：日语 / 中文）
+        # 实时字幕（收起态两行：日语 / 中文；无台词时缩回安静的聆听待命窄胶囊）
         self.sub_on = False
+        self.sub_bilingual = True
         self.sub_jp = ""
         self.sub_zh = ""
         self.sub_t = -100.0
@@ -410,8 +414,9 @@ class CompactView:
         return self.lyrics.at(self.media_pos())
 
     # --- 实时字幕 ---
-    def set_sub_running(self, on: bool):
+    def set_sub_running(self, on: bool, bilingual: bool = True):
         self.sub_on = bool(on)
+        self.sub_bilingual = bool(bilingual)
         if not on:
             self.sub_jp = self.sub_zh = ""
             self.sub_t = -100.0
@@ -421,7 +426,8 @@ class CompactView:
             self.sub_jp = jp
         if zh is not None:
             self.sub_zh = zh
-        self.sub_t = time.monotonic()
+        if self.sub_jp or self.sub_zh:
+            self.sub_t = time.monotonic()
 
     def sub_active(self) -> bool:
         return self.sub_on and bool(self.sub_jp or self.sub_zh) and time.monotonic() - self.sub_t < SUB_HOLD_S
@@ -544,7 +550,10 @@ class CompactView:
         if self.activity and now < self.activity["until"]:
             m = "activity"
         elif self.sub_active():
-            m = "subtitle"            # 有人在说话时字幕优先；安静几秒后回到原视图（音乐 / 时间 / 小形象）
+            m = "subtitle"            # 正在出字幕时固定显示紧凑字幕胶囊
+            self.activity = None
+        elif self.sub_on:
+            m = "sub_idle"            # 聆听开启但处于无台词间隙：缩回安静的“聆听待命”窄胶囊，彻底压制视频播放态抢占
             self.activity = None
         else:
             self.activity = None
@@ -557,7 +566,7 @@ class CompactView:
         act_type = str((self.activity or {}).get("type") or "") if m == "activity" else ""
         act_seq = int((self.activity or {}).get("seq") or 0) if m == "activity" else 0
         is_side_vert = (self.edge in ("left", "right")) and (
-            m in ("idle", "media") or (m == "activity" and act_type == "volume")
+            m in ("idle", "media", "sub_idle") or (m == "activity" and act_type == "volume")
         )
         orientation = "vertical" if is_side_vert else "horizontal"
         full_state = (orientation, m, act_type, act_seq)
@@ -570,7 +579,7 @@ class CompactView:
                 if self._last_horiz_snap is not None:
                     self._outgoing_horiz_snap = dict(self._last_horiz_snap)
                     self._outgoing_t0 = now
-            elif prev_orient == "vertical" and prev_m == "activity" and _prev_t == "volume" and orientation == "vertical" and m in ("idle", "media"):
+            elif prev_orient == "vertical" and prev_m == "activity" and _prev_t == "volume" and orientation == "vertical" and m in ("idle", "media", "sub_idle"):
                 self._outgoing_horiz_snap = None
                 self._wea_h0 = float(H_VERT_IDLE)
                 if self._last_vert_vol_snap is not None:
@@ -712,7 +721,10 @@ class CompactView:
             content_w = 22.0 + 6.0 + tw + sw
             return _cap_w(clamp(content_w + 36.0, 132.0, 460.0)), float(H_ACT)
         if m == "subtitle":
-            return _cap_w(W_TEXT + nb * 12), float(H_SUB)           # 固定宽度：说话时不会一直伸缩
+            sub_h = float(H_SUB if (self.sub_bilingual or self.sub_zh) else H_SUB_SINGLE)
+            return _cap_w(W_TEXT + nb * 12), sub_h           # 固定紧凑宽高：说话时不会伸缩晃眼
+        if m == "sub_idle":
+            return _cap_w(W_SUB_WAIT + self._badge_extra_width(nb)), float(H_SUB_WAIT)
         if m == "media":
             if not self.playing() and not self.media.get("title"):
                 return _cap_w(190 + nb * 12), float(H_MEDIA)
@@ -835,6 +847,8 @@ class CompactView:
                     self._outgoing_vert_vol_snap = None
             if m == "media":
                 self._paint_media_vertical(p, r, a, update_hit=True)
+            elif m == "sub_idle":
+                self._paint_sub_idle_vertical(p, r, a)
             else:
                 self._paint_idle_vertical(p, r, a)
             p.restore()
@@ -850,6 +864,8 @@ class CompactView:
             self._paint_activity(p, r, a)
         elif m == "subtitle":
             self._paint_subtitle(p, r, a)
+        elif m == "sub_idle":
+            self._paint_sub_idle(p, r, a)
         elif m == "media":
             if not self.media.get("title"):
                 self._paint_no_media(p, r, a)
@@ -862,30 +878,110 @@ class CompactView:
         p.restore()
 
     def _paint_subtitle(self, p, r, a):
-        """两行字幕：上面日语（小字，较淡），下面中文（大字）；太长时保留结尾（最新的话）。"""
-        x = r.x() + 18
-        w = r.width() - 36 - (self._badges_w() if any(self.badges.values()) else 0)
-        if any(self.badges.values()):
-            self._badges(p, r.right() - 14, r.y() + 16, a)
+        """紧凑两行字幕（46px 高）：上面日语（11.5px 小字，较淡），下面中文（14px 半粗体）；太长时保留结尾最新的话。"""
+        x = r.x() + 16
+        has_badges = any(self.badges.values())
+        w = max(20.0, r.width() - 32 - (self._badges_w() if has_badges else 0))
         cy = r.center().y()
-        fj, fz = ui_font(12), ui_font(15, W.DemiBold)
-        fmj, fmz = QtGui.QFontMetrics(fj), QtGui.QFontMetrics(fz)
+        if has_badges:
+            self._badges(p, r.right() - 13, cy, a)
 
         def tail(fm, text):
             text = " ".join((text or "").split())
             if fm.horizontalAdvance(text) <= w:
                 return text
             return fm.elidedText(text, Qt.TextElideMode.ElideLeft, int(w))
+
+        if not self.sub_bilingual and not self.sub_zh:
+            f_only = ui_font(13.5, W.DemiBold)
+            fm_only = QtGui.QFontMetrics(f_only)
+            jp_only = tail(fm_only, self.sub_jp) or "…"
+            p.setFont(f_only)
+            p.setPen(theme.text(a))
+            p.drawText(QtCore.QRectF(x, r.y(), w, r.height()),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter, jp_only)
+            return
+
+        fj, fz = ui_font(11.5), ui_font(14.0, W.DemiBold)
+        fmj, fmz = QtGui.QFontMetrics(fj), QtGui.QFontMetrics(fz)
         jp = tail(fmj, self.sub_jp)
         zh = tail(fmz, self.sub_zh) or "…"
-        top = QtCore.QRectF(x, cy - 22, w, 18)
-        bot = QtCore.QRectF(x, cy - 3, w, 24)
+        top = QtCore.QRectF(x, cy - 17.5, w, 15.5)
+        bot = QtCore.QRectF(x, cy - 1.0, w, 19.0)
         p.setFont(fj)
-        p.setPen(theme.text(0.62 * a))
+        p.setPen(theme.text(0.64 * a))
         p.drawText(top, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter, jp)
         p.setFont(fz)
         p.setPen(theme.text(a))
         p.drawText(bot, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter, zh)
+
+    def _paint_sub_idle(self, p: QtGui.QPainter, r: QtCore.QRectF, a: float):
+        """无台词间隙的安静“聆听待命”窄胶囊：左侧柔和状态绿点 + 聆听中，不与视频播放态争抢。"""
+        cy = r.center().y()
+        f_txt = ui_font(12.5, W.Medium)
+        fm = QtGui.QFontMetrics(f_txt)
+        txt = "聆听中"
+        tw = float(fm.horizontalAdvance(txt))
+        dot_d = 6.4
+        gap = 7.5
+        total_w = dot_d + gap + tw
+        x0 = r.center().x() - total_w * 0.5
+
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        dot_c = QtGui.QColor("#34d399") if theme.dark else QtGui.QColor("#10b981")
+        halo_c = QtGui.QColor(dot_c)
+        halo_c.setAlphaF(0.24 * a)
+        p.setBrush(halo_c)
+        p.drawEllipse(QtCore.QPointF(x0 + dot_d * 0.5, cy), dot_d * 0.85, dot_d * 0.85)
+        dot_c.setAlphaF(0.92 * a)
+        p.setBrush(dot_c)
+        p.drawEllipse(QtCore.QPointF(x0 + dot_d * 0.5, cy), dot_d * 0.5, dot_d * 0.5)
+
+        p.setFont(f_txt)
+        p.setPen(theme.text2(0.90 * a))
+        p.drawText(
+            QtCore.QRectF(x0 + dot_d + gap, r.y(), tw + 4.0, r.height()),
+            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            txt,
+        )
+        p.restore()
+        self._badges(p, r.right() - 12.0, cy, a)
+
+    def _paint_sub_idle_vertical(self, p: QtGui.QPainter, r: QtCore.QRectF, a: float):
+        """左右侧边无台词间隙的安静竖版聆听待命态：顶部状态绿点 + 聆听图标，底部保留未读色点。"""
+        active_badges = [k for k in ("qq", "wechat", "mail") if self.badges.get(k)]
+        nb = len(active_badges)
+        badge_band = float(H_VERT_BADGE_EXTRA) if nb > 0 else 0.0
+        content_r = QtCore.QRectF(r.x(), r.y(), r.width(), max(36.0, float(r.height()) - badge_band))
+        cx = content_r.center().x()
+        cy = content_r.center().y()
+
+        p.save()
+        p.setPen(Qt.PenStyle.NoPen)
+        dot_c = QtGui.QColor("#34d399") if theme.dark else QtGui.QColor("#10b981")
+        dot_c.setAlphaF(0.92 * a)
+        p.setBrush(dot_c)
+        p.drawEllipse(QtCore.QPointF(cx, cy - 12.0), 3.2, 3.2)
+
+        p.setFont(icon_font(14))
+        p.setPen(theme.text2(0.88 * a))
+        p.drawText(QtCore.QRectF(r.x(), cy - 2.0, r.width(), 20.0), Qt.AlignmentFlag.AlignCenter, G.LIVE)
+
+        if nb > 0:
+            dot_d = 3.8
+            dot_gap = 5.5
+            total_w = nb * dot_d + max(0, nb - 1) * dot_gap
+            cy_b = r.bottom() - 10.0
+            bx = r.center().x() - total_w * 0.5
+            p.setPen(Qt.PenStyle.NoPen)
+            for kind in active_badges:
+                c = QtGui.QColor(KIND_COLORS.get(kind, KIND_COLORS["other"]))
+                c.setAlphaF(a)
+                p.setBrush(c)
+                p.drawEllipse(QtCore.QPointF(bx + dot_d * 0.5, cy_b), dot_d * 0.5, dot_d * 0.5)
+                bx += dot_d + dot_gap
+        p.restore()
 
     def _badges_w(self) -> float:
         count = sum(1 for v in self.badges.values() if v)

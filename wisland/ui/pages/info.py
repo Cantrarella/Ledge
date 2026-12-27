@@ -322,8 +322,27 @@ class WeatherPage(Page):
 
         self.setLayout(vbox(self.header, self.add_edit, self.msg, (self.body, 1), self.err, spacing=2))
 
-        ctx.weather.cities_updated.connect(self.set_cities)
+        ctx.weather.cities_updated.connect(self._on_cities_updated)
         ctx.weather.city_added.connect(self._added)
+
+    def _page_enabled(self) -> bool:
+        vis = cfg.get("pages.visible")
+        return bool(vis.get("weather", True)) if isinstance(vis, dict) else True
+
+    def _on_cities_updated(self, data: list):
+        """页面在导航中被隐藏时只缓存最新城市数据，不在后台重绘控件；重新显示时再回填。"""
+        self._latest_cities = list(data)
+        if not self._page_enabled():
+            self._cities_dirty = True
+            return
+        self._cities_dirty = False
+        self.set_cities(data)
+
+    def flush_pending(self):
+        """页面重新显示后回填隐藏期间缓存的城市数据。"""
+        if getattr(self, "_cities_dirty", False) and getattr(self, "_latest_cities", None) is not None:
+            self._cities_dirty = False
+            self.set_cities(self._latest_cities)
 
     def _open_city_menu(self):
         from .system import styled_menu

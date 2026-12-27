@@ -12,6 +12,16 @@ from .theme import G, W, theme, ui_font
 from .widgets import IconButton, hbox
 
 Qt = QtCore.Qt
+_PAGE_TO_SETTINGS_CATEGORY: dict[str, str] = {
+    "weather": "weather",
+    "trans": "subtitles",
+    "tools": "tools",
+    "mail": "mail_accounts",
+    "quota": "quota",
+    "life": "life",
+}
+
+
 _WEEKDAYS = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
 
@@ -81,8 +91,23 @@ class PageHeader(QtWidgets.QWidget):
             self._timer.stop()
         super().hideEvent(e)
 
+    def _owner_page_key(self) -> str:
+        """沿父控件链向上查找首个属于已知页面的 key（邮箱页等嵌套子视图里的页头也能正确路由）。"""
+        node = self.parentWidget()
+        while node is not None:
+            key = str(getattr(node, "key", "") or "")
+            if key in _PAGE_TO_SETTINGS_CATEGORY:
+                return key
+            node = node.parentWidget()
+        return ""
+
     def _open_settings(self):
-        if self.ctx is not None and hasattr(self.ctx, "open_settings"):
+        if self.ctx is None or not hasattr(self.ctx, "open_settings"):
+            return
+        cat = _PAGE_TO_SETTINGS_CATEGORY.get(self._owner_page_key())
+        if cat:
+            self.ctx.open_settings(cat)
+        else:
             self.ctx.open_settings()
 
     def _style_clock(self):

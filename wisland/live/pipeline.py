@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import queue
+import re
 import threading
 import time
 import uuid
@@ -43,6 +44,44 @@ def translation_retry_delay(status: int, retry_after: str | None) -> float:
     return 0.2
 
 
+_SENT_SPLIT_RE = re.compile(r"([。？！?!]+[」』）\)]*)")
+_FATAL_TRANS_HINTS = ("未设置", "API Key", "余额", "无权限", "模型名不对", "请求参数错误")
+
+
+def split_dialogue_sentences(text: str, min_clause_chars: int = 5) -> list[str]:
+    """将单次识别中粘连的多句对话按句末终结标点安全拆分为独立短句，避免多人接话挤在同一行。"""
+    s = (text or "").strip()
+    if len(s) < min_clause_chars * 2 + 1:
+        return [s] if s else []
+    tokens = _SENT_SPLIT_RE.split(s)
+    if len(tokens) <= 2:
+        return [s]
+    raw_clauses: list[str] = []
+    i = 0
+    while i < len(tokens):
+        body = tokens[i].strip()
+        punct = tokens[i + 1].strip() if (i + 1) < len(tokens) else ""
+        piece = (body + punct).strip()
+        if piece:
+            raw_clauses.append(piece)
+        i += 2
+    if len(raw_clauses) <= 1:
+        return [s]
+    merged: list[str] = []
+    for clause in raw_clauses:
+        core_len = sum(1 for ch in clause if ch.isalnum())
+        if merged and core_len < min_clause_chars:
+            merged[-1] = merged[-1] + clause
+        else:
+            merged.append(clause)
+    if len(merged) >= 2:
+        first_core = sum(1 for ch in merged[0] if ch.isalnum())
+        if first_core < min_clause_chars:
+            merged[1] = merged[0] + merged[1]
+            merged.pop(0)
+    return merged if merged else [s]
+
+
 class Pipeline(QtCore.QThread):
     """在后台线程中运行整条识别翻译流水线。"""
 
@@ -80,12 +119,19 @@ class Pipeline(QtCore.QThread):
 
         # 运行状态
         self._fed = 0                    # 已处理样本数（16k）
-        self._pre_roll: collections.deque = collections.deque(maxlen=18)   # ~0.56s 预卷
-        self._raw_frames: collections.deque = collections.deque(maxlen=raw_history_frames(10))
+        self._last_seg_end = 0           # 上一句已切分音频的末尾样本号，防止前置缓冲倒退重叠粘连
+        self._pre_roll: collections.deque = collections.deque(maxlen=12)   # ~0.38s 预卷
+        self._raw_frames: collections.deque = collections.deque(maxlen=raw_history_frames(7))
         self._vad_origin = 0
         self._active = False
         self._utterance: list[np.ndarray] = []
         self._utterance_start = 0.0
+        self._speech_rms_ema = 0.0
+        self._speech_zcr_ema = 0.0
+        self._dip_frames = 0
+        self._pre_dip_rms = 0.0
+        self._pre_dip_zcr = 0.0
+        self._fatal_trans_notified: set[str] = set()
         self._partial = ""
         self._last_final_jp: list[str] = []
         self._live = {"gen": 0, "sid": "", "busy": False, "last_req": 0.0, "text": "", "latency": 0.0}
@@ -170,6 +216,9 @@ class Pipeline(QtCore.QThread):
                     self._vad_pending = np.zeros(0, dtype=np.float32)
                     self._vad.reset()
                     self._vad_origin = self._fed
+                    self._last_seg_end = self._fed
+                    self._dip_frames = 0
+                    self._speech_rms_ema = 0.0
                     self._raw_frames.clear()
                     self._live['gen'] += 1
                     if self._stream:
@@ -243,10 +292,10 @@ class Pipeline(QtCore.QThread):
         vcfg = sherpa_onnx.VadModelConfig()
         vcfg.silero_vad.model = str(vad_path)
         vcfg.silero_vad.window_size = self._vad_window
-        vcfg.silero_vad.threshold = float(cfg.get("vad.threshold", 0.5))
-        vcfg.silero_vad.min_silence_duration = int(cfg.get("vad.min_silence_ms", 350)) / 1000.0
-        vcfg.silero_vad.min_speech_duration = int(cfg.get("vad.min_speech_ms", 200)) / 1000.0
-        max_segment_s = int(cfg.get("asr.max_segment_s", 10))
+        vcfg.silero_vad.threshold = float(cfg.get("vad.threshold", 0.48))
+        vcfg.silero_vad.min_silence_duration = int(cfg.get("vad.min_silence_ms", 240)) / 1000.0
+        vcfg.silero_vad.min_speech_duration = int(cfg.get("vad.min_speech_ms", 180)) / 1000.0
+        max_segment_s = int(cfg.get("asr.max_segment_s", 7))
         vcfg.silero_vad.max_speech_duration = float(max_segment_s)
         vcfg.sample_rate = 16000
         vcfg.num_threads = 1
@@ -328,15 +377,40 @@ class Pipeline(QtCore.QThread):
         # VAD 以固定窗口运行。整句必须使用 VAD 保存的音频，不能把队列直接 pop 掉。
         self._vad.accept_waveform(normalize_gain(frame, max_gain=6.0))
         speech = bool(self._vad.is_speech_detected())
+        frame_rms = float(np.sqrt(np.mean(frame * frame))) if frame.size else 0.0
+        frame_zcr = float(np.mean((frame[:-1] * frame[1:]) < 0)) if frame.size > 1 else 0.0
         if speech and not self._active:
             self._active = True
             self._utterance = list(self._pre_roll)
             self._utterance_start = (self._fed - frame.size - sum(c.size for c in self._pre_roll)) / 16000
+            self._speech_rms_ema = frame_rms
+            self._speech_zcr_ema = frame_zcr
+            self._dip_frames = 0
             self._live['gen'] += 1
             self._live.update(sid=f"L{self._live['gen']}", busy=False, last_req=0.0, text='')
             self._draft_next_ok = now + int(self.cfg.get('asr.draft_interval_ms', 900)) / 1000
         if self._active:
             self._utterance.append(frame)
+            utt_samples = sum(c.size for c in self._utterance)
+            # 检测 BGM 垫底下的多人换人短停顿（96~288ms 能量低谷后音量或音色跳变）并主动切分
+            if self._speech_rms_ema > 1e-4 and frame_rms < self._speech_rms_ema * 0.34:
+                if self._dip_frames == 0:
+                    self._pre_dip_rms = self._speech_rms_ema
+                    self._pre_dip_zcr = self._speech_zcr_ema
+                self._dip_frames += 1
+            else:
+                if (
+                    3 <= self._dip_frames <= 9
+                    and utt_samples >= int(16000 * 1.8)
+                    and frame_rms > max(0.004, self._pre_dip_rms * 0.48)
+                ):
+                    rms_ratio = frame_rms / max(1e-5, self._pre_dip_rms)
+                    zcr_diff = abs(frame_zcr - self._pre_dip_zcr) / max(0.02, self._pre_dip_zcr)
+                    if rms_ratio > 1.72 or rms_ratio < 0.58 or zcr_diff > 0.35:
+                        self._vad.flush()
+                self._dip_frames = 0
+                self._speech_rms_ema = frame_rms if self._speech_rms_ema <= 0 else (self._speech_rms_ema * 0.82 + frame_rms * 0.18)
+                self._speech_zcr_ema = frame_zcr if self._speech_zcr_ema <= 0 else (self._speech_zcr_ema * 0.82 + frame_zcr * 0.18)
         self._pre_roll.append(frame)
         if self._draft_mode == 'streaming' and self._stream is not None:
             text = self._stream.feed(frame)
@@ -347,12 +421,14 @@ class Pipeline(QtCore.QThread):
         while not self._vad.empty():
             segment = self._vad.front
             # VAD 接收的逐帧增益音频只用于检测；识别必须使用原始录音。
-            # 否则每 32ms 一次的独立放大会改变音色，并放大停顿里的背景噪声。
+            # 前置缓冲严格受 _last_seg_end 约束，杜绝把上一个人句尾重叠切进下一句开头。
             history = np.concatenate(self._raw_frames)
             history_start = self._fed - history.size
             segment_start = self._vad_origin + segment.start
-            begin = max(history_start, segment_start - 6400)
-            end = min(self._fed, segment_start + len(segment.samples) + 2560)
+            raw_seg_end = segment_start + len(segment.samples)
+            begin = max(history_start, self._last_seg_end, segment_start - 3200)
+            end = min(self._fed, raw_seg_end + 1600)
+            self._last_seg_end = max(self._last_seg_end, raw_seg_end)
             audio = history[begin-history_start:end-history_start].copy()
             start = begin / 16000.0
             self._vad.pop()
@@ -366,6 +442,7 @@ class Pipeline(QtCore.QThread):
             audio = np.concatenate(self._utterance) if self._utterance else np.zeros(0, dtype=np.float32)
         live_text = self._partial
         self._utterance = []
+        self._pre_roll.clear()
         self._active = keep_active
         self._partial = ''
         self._live['gen'] += 1  # 已结束句子的慢草稿不能在最终结果之后重新冒出来
@@ -403,19 +480,37 @@ class Pipeline(QtCore.QThread):
         if not text:
             self.sig_partial.emit("")
             return
-        seg.jp = text
-        seg.asr_seconds = result.seconds
-        seg.rtf = result.rtf
-        context = self._context_lines()
-        self._last_final_jp.append(text)
-        if len(self._last_final_jp) > 8:
-            self._last_final_jp = self._last_final_jp[-8:]
-        self.sig_segment.emit(seg)
-        self.sig_stats.emit({"rtf": round(result.rtf, 2), "asr_ms": int(result.seconds * 1000),
-                             "audio_s": round(result.audio_seconds, 1)})
-        if self.cfg.get("translate.enabled", True):
-            sid = seg.sid
-            self.enqueue_translation(sid, text, context)
+        clauses = split_dialogue_sentences(text)
+        total_len = max(1, sum(len(c) for c in clauses))
+        dur = max(0.0, seg.t1 - seg.t0)
+        cur_t = seg.t0
+        for idx, clause in enumerate(clauses):
+            frac = len(clause) / total_len
+            c_t1 = seg.t1 if idx == len(clauses) - 1 else (cur_t + dur * frac)
+            sub_seg = seg if idx == 0 else Segment(
+                sid=uuid.uuid4().hex[:8],
+                jp="",
+                t0=cur_t,
+                t1=c_t1,
+                live_jp="",
+            )
+            sub_seg.t0 = cur_t
+            sub_seg.t1 = c_t1
+            sub_seg.jp = clause
+            sub_seg.asr_seconds = round(result.seconds * frac, 4)
+            sub_seg.rtf = result.rtf
+            cur_t = c_t1
+
+            context = self._context_lines()
+            self._last_final_jp.append(clause)
+            if len(self._last_final_jp) > 8:
+                self._last_final_jp = self._last_final_jp[-8:]
+            self.sig_segment.emit(sub_seg)
+            if idx == len(clauses) - 1:
+                self.sig_stats.emit({"rtf": round(result.rtf, 2), "asr_ms": int(result.seconds * 1000),
+                                     "audio_s": round(result.audio_seconds, 1)})
+            if self.cfg.get("translate.enabled", True):
+                self.enqueue_translation(sub_seg.sid, clause, context)
 
     # ------------------------------------------------------------- 滚动草稿
     def _maybe_rolling_draft(self, now: float) -> None:
@@ -501,8 +596,9 @@ class Pipeline(QtCore.QThread):
             return
         translator = Translator(self.cfg)
         t0 = time.monotonic()
-        error = None
-        for attempt in range(2):
+        max_attempts = 3
+        use_proxy = True
+        for attempt in range(max_attempts):
             parts = []
             last_emit = [0.0]
             def delta(piece):
@@ -512,27 +608,37 @@ class Pipeline(QtCore.QThread):
                     self.sig_final_zh.emit(sid, ''.join(parts))
                     last_emit[0] = now
             control = TranslationStream(delta, self._stop.is_set,
-                                        seconds=max(30.0, min(90.0, len(text) * 0.6)),
-                                        read_timeout=15.0)
+                                        seconds=max(25.0, min(75.0, len(text) * 0.6)),
+                                        read_timeout=12.0)
             try:
                 control.checkpoint()
-                out = translator.translate(text, context or [], on_delta=control)
+                out = translator.translate(text, context or [], on_delta=control, use_proxy=use_proxy)
                 control.checkpoint()
                 break
             except TranslationCancelled:
                 return
             except Exception as exc:
-                error = exc
-                # Retry the same configured service once; never silently change models.
-                if attempt or any(code in str(exc) for code in ("API Key", "余额", "无权限")):
-                    self._remember_translation_failure(sid, str(exc))
-                    self.sig_translate_failed.emit(sid, str(exc))
-                    self.sig_error.emit(f"翻译失败：{exc}")
+                err_str = str(exc)
+                is_fatal = any(code in err_str for code in _FATAL_TRANS_HINTS)
+                if is_fatal or attempt >= max_attempts - 1:
+                    self._remember_translation_failure(sid, err_str)
+                    self.sig_translate_failed.emit(sid, err_str)
+                    if is_fatal:
+                        if err_str not in self._fatal_trans_notified:
+                            self._fatal_trans_notified.add(err_str)
+                            self.sig_error.emit(f"翻译失败：{err_str}")
+                    else:
+                        # 偶发单句超时/网络波动不弹收起态错误横幅抢占字幕，仅在展开页状态条温和提示
+                        self.sig_status.emit(f"部分译文重试未果（{err_str}），继续聆听…")
                     return
-                delay = translation_retry_delay(
+                if any(k in err_str for k in ("无法连接", "请求超时", "代理服务器", "网络连接中断", "翻译超时")) or getattr(translator, "last_transport_error", False):
+                    if use_proxy:
+                        use_proxy = False  # 代理/传输类异常首次失败后立即切换直连重试，避免在死代理上重复超时
+                base_delay = translation_retry_delay(
                     int(getattr(translator, "last_status", 0) or 0),
                     getattr(translator, "last_retry_after", None),
                 )
+                delay = base_delay if attempt == 0 else max(base_delay, 0.6)
                 if self._stop.wait(delay):
                     return
         else:
@@ -541,7 +647,8 @@ class Pipeline(QtCore.QThread):
             return
         with self._translation_state_lock:
             self._failed_translations.pop(sid, None)
-        self.sig_final_zh.emit(sid, out)
+        if out:
+            self.sig_final_zh.emit(sid, out)
         self.sig_translate_info.emit({"provider": "deepseek", "seconds": round(time.monotonic() - t0, 1),
                                       "sid": sid, "usage": translator.last_usage})
 

@@ -18,11 +18,13 @@ datas = [
 binaries = []
 hiddenimports = []
 
-datas += collect_data_files("winrt", includes=["**/*.pywinrt"])
+datas += [
+    item for item in collect_data_files("winrt", includes=["**/*.pywinrt"])
+    if "winrt/windows/devices/bluetooth" not in str(item[0]).replace("\\", "/").lower()
+]
 hiddenimports += collect_submodules("winrt")
 hiddenimports += collect_submodules("winrt.windows.ui.notifications")
 hiddenimports += collect_submodules("winrt.windows.applicationmodel")
-hiddenimports += collect_submodules("winrt.windows.devices.bluetooth.advertisement")
 tmp_ret = collect_all("sherpa_onnx")
 datas += tmp_ret[0]
 binaries += tmp_ret[1]
@@ -64,6 +66,10 @@ a = Analysis(
         "PySide6.QtNetwork",
         "PySide6.QtOpenGL",
         "PySide6.QtOpenGLWidgets",
+        "winrt.windows.devices",
+        "winrt.windows.devices.bluetooth",
+        "winrt.windows.devices.bluetooth.advertisement",
+        "winrt._winrt_windows_devices_bluetooth_advertisement",
     ],
     noarchive=False,
     optimize=0,
@@ -98,6 +104,8 @@ def _keep_toc_item(item, is_binary: bool) -> bool:
     if ".dist-info/" in low or low.startswith(("comtypes/test/", "setuptools/")):
         return False
     if low.endswith("soundcard/pulseaudio.py.h"):
+        return False
+    if "winrt/windows/devices/bluetooth" in low or "_winrt_windows_devices_bluetooth" in low:
         return False
     # 去重：保留 numpy.libs / sherpa_onnx/lib 内的原位置，移除根目录重复拷贝
     if "/" not in dest and (

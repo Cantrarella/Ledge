@@ -29,7 +29,7 @@ class SubtitlesSettingsPage(SettingsPage):
         self.sw_tr_live = Switch()
 
         self.ed_base_url = LineEdit("https://api.deepseek.com", width=196)
-        self.ed_model = LineEdit("deepseek-chat / deepseek-flash", width=196)
+        self.ed_model = LineEdit("例如 deepseek-chat", width=196)
         self.ed_api_key = PasswordEdit("粘贴 API Key（可选）", width=196)
 
         self.sp_vad_th = DoubleSpinBox(0.05, 0.95, 0.05, decimals=2, width=196)
@@ -53,12 +53,12 @@ class SubtitlesSettingsPage(SettingsPage):
         self.clear_errors()
         self.cb_source.set_value(draft.get("live.audio.source", "loopback"))
         self.ed_device.setText(str(draft.get("live.audio.device", "") or ""))
-        self.sp_vad_th.setValue(float(draft.get("live.vad.threshold", 0.4) or 0.4))
-        self.sp_max_seg.setValue(int(draft.get("live.vad.max_segment_s", 10) or 10))
+        self.sp_vad_th.setValue(float(draft.get("live.vad.threshold", 0.48) or 0.48))
+        self.sp_max_seg.setValue(int(draft.get("live.vad.max_segment_s", 7) or 7))
         self.sw_tr_enabled.setChecked(bool(draft.get("live.translate.enabled", True)))
         self.sw_tr_live.setChecked(bool(draft.get("live.translate.live", True)))
         self.ed_base_url.setText(str(draft.get("translate.base_url", "https://api.deepseek.com") or ""))
-        self.ed_model.setText(str(draft.get("translate.model", "deepseek-flash") or ""))
+        self.ed_model.setText(str(draft.get("translate.model", "deepseek-chat") or ""))
         self._loaded_api_key = get_translate_api_key()
         self.ed_api_key.setText(self._loaded_api_key)
 
@@ -72,7 +72,7 @@ class SubtitlesSettingsPage(SettingsPage):
         draft.set("live.translate.enabled", self.sw_tr_enabled.isChecked())
         draft.set("live.translate.live", self.sw_tr_live.isChecked())
         draft.set("translate.base_url", self.ed_base_url.text().strip() or "https://api.deepseek.com")
-        draft.set("translate.model", self.ed_model.text().strip() or "deepseek-flash")
+        draft.set("translate.model", self.ed_model.text().strip() or "deepseek-chat")
         draft.set("translate.api_key", "")
 
     def commit_credentials(self) -> tuple[bool, str]:

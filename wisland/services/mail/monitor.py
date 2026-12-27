@@ -343,6 +343,36 @@ class MailMonitorService(QtCore.QObject):
                 elif init_uv and not prev_uv:
                     self._last_cursor[aid] = (prev_uid, init_uv)
 
+    def is_active(self) -> bool:
+        return bool(self._running)
+
+    def set_active(self, active: bool):
+        """按邮箱页面可见性联动启停后台 IMAP 监控；停用时异步关闭工作线程并清理邮件未读红点。"""
+        want = bool(active)
+        if want:
+            if not self._running:
+                self.start()
+            return
+        if not self._running and not self._workers:
+            return
+        self._running = False
+        self._snapshot_worker_cursors()
+        workers = list(self._workers.values())
+        self._workers.clear()
+        self._unread_by_account.clear()
+        self._sync_controller_mail_count()
+        if workers:
+            from ...core.bg import run_bg
+
+            def _stop_all():
+                for w in workers:
+                    try:
+                        w.stop()
+                    except Exception:  # noqa: BLE001
+                        pass
+
+            run_bg(_stop_all)
+
     def stop(self):
         self._running = False
         self._snapshot_worker_cursors()
