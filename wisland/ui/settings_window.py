@@ -344,20 +344,26 @@ class SettingsWindow(QtWidgets.QWidget):
         # 先同步设置窗口主题，再构建子页面与绑定上下文，避免初始化阶段重复整树刷样式
         settings_theme.set_mode(self.cfg_obj.get("settings_window.theme", "light"))
 
-        # ---- 左侧导航栏（小型 logo + Wisland / 副标题“设置”） ----
+        # ---- 左侧导航栏（logo + 应用名称） ----
         self.sidebar = _PanelFrame("sidebar", self)
         self.sidebar.setObjectName("settingsSidebar")
         self.sidebar.setFixedWidth(188)
 
         logo_lbl = QtWidgets.QLabel()
-        logo_lbl.setFixedSize(28, 28)
+        logo_lbl.setFixedSize(46, 46)
         if icon_path.exists():
-            pm = rounded_pixmap(QtGui.QPixmap(str(icon_path)), 28, 7)
-            if pm:
-                logo_lbl.setPixmap(pm)
-        brand_title = Label(DISPLAY_NAME, 15, W.Bold, 1)
-        brand_sub = Label("设置", 11.5, W.Normal, 3)
-        brand_box = hbox(logo_lbl, vbox(brand_title, brand_sub, spacing=0), None, spacing=10, margins=(8, 4, 6, 10))
+            pm = QtGui.QPixmap(str(icon_path))
+            if not pm.isNull():
+                logo_lbl.setPixmap(
+                    pm.scaled(
+                        46,
+                        46,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
+                    )
+                )
+        brand_title = Label(DISPLAY_NAME, 16, W.Bold, 1)
+        brand_box = hbox(logo_lbl, brand_title, None, spacing=10, margins=(8, 6, 6, 12))
 
         gen_pg = GeneralSettingsPage(ctx, self)
         pet_pg = IslandPetSettingsPage(ctx, self)
@@ -420,15 +426,15 @@ class SettingsWindow(QtWidgets.QWidget):
         grp_data_about = SettingsGroupPage(
             "data_about",
             G.GEAR,
-            "数据与关于",
-            [("数据维护", data_pg), ("关于", about_pg)],
+            "关于与数据",
+            [("关于", about_pg), ("数据维护", data_pg)],
             self,
         )
         grp_data_about.leaf_changed.connect(
             lambda k: about_pg.load_from_draft(self.draft) if k == "about" else None
         )
 
-        # 一级导航固定 7 项：外观与岛体、页面与导航、消息与邮件、天气、AI 与字幕、工具与生活、数据与关于
+        # 一级导航固定 7 项：外观与岛体、页面与导航、消息与邮件、天气、AI 与字幕、工具与生活、关于与数据
         self._group_specs: list[tuple[str, str, str, QtWidgets.QWidget]] = [
             ("appearance", G.SLIDERS, "外观与岛体", grp_appearance),
             ("pages", G.APPS, "页面与导航", nav_pg),
@@ -436,7 +442,7 @@ class SettingsWindow(QtWidgets.QWidget):
             ("weather", G.SUN, "天气", weather_pg),
             ("ai_content", G.CPU, "AI 与字幕", grp_ai),
             ("tools_life", G.CLIP, "工具与生活", grp_tools_life),
-            ("data_about", G.GEAR, "数据与关于", grp_data_about),
+            ("data_about", G.GEAR, "关于与数据", grp_data_about),
         ]
         self.pages = [pg for _, _, _, pg in self._group_specs]
 

@@ -1306,7 +1306,7 @@ class SettingsConsolidationAndTrayToggleTests(unittest.TestCase):
                 self.assertEqual(len(win.leaf_pages), 12)
                 self.assertEqual(
                     [t for _, _, t, _ in win._group_specs],
-                    ["外观与岛体", "页面与导航", "消息与邮件", "天气", "AI 与字幕", "工具与生活", "数据与关于"],
+                    ["外观与岛体", "页面与导航", "消息与邮件", "天气", "AI 与字幕", "工具与生活", "关于与数据"],
                 )
                 self.assertEqual(len(win.nav_buttons), 7)
 

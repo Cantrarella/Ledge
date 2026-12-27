@@ -89,7 +89,7 @@ def test_01_settings_nav_order_and_real_actions_only(qt_app, tmp_path):
     group_keys = [k for k, _, _, _ in win._group_specs]
     group_titles = [t for _, _, t, _ in win._group_specs]
     assert group_keys == ["appearance", "pages", "messages", "weather", "ai_content", "tools_life", "data_about"]
-    assert group_titles == ["外观与岛体", "页面与导航", "消息与邮件", "天气", "AI 与字幕", "工具与生活", "数据与关于"]
+    assert group_titles == ["外观与岛体", "页面与导航", "消息与邮件", "天气", "AI 与字幕", "工具与生活", "关于与数据"]
 
     keys = [pg.key for pg in win.leaf_pages]
     titles = [pg.title for pg in win.leaf_pages]
