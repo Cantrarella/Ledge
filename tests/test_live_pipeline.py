@@ -421,3 +421,65 @@ def test_proxy_fallback_on_transport_error_and_socks_normalization(tmp_path, mon
         assert finals == [("s1", "你好")]
     finally:
         pipe._shutdown_pools()
+
+
+def test_compact_subtitle_coordinator_preserves_unfinished_translation():
+    """收起态字幕协调器：上一句未翻译完及刚定稿阅读窗口内，不被下一句草稿/片段抢占清空。"""
+    from PySide6 import QtWidgets
+    from wisland.ui.compact import CompactSubtitleCoordinator, CompactView
+
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    cv = CompactView()
+    coord = CompactSubtitleCoordinator(cv, bilingual_fn=lambda: True)
+    coord.on_running(True)
+
+    # 1) 第一句 s1 定稿，尚未收到译文
+    coord.on_segment("s1", "第一句日语台词", now=10.0)
+    assert cv.sub_jp == "第一句日语台词"
+    assert cv.sub_zh == "…"
+
+    # 2) 0.2s 后下一句 s2 刚说出草稿，绝不能抢占清空 s1
+    coord.on_partial("第二句日语", now=10.2)
+    assert cv.sub_jp == "第一句日语台词"
+    assert cv.sub_zh == "…"
+
+    # 3) 流式输出 s1 译文半成品，随后 s2 甚至提前触发 on_segment
+    coord.on_final_zh("s1", "第一句中文", now=10.5)
+    coord.on_segment("s2", "第二句完整日语", now=10.6)
+    # 仍在等待 s1 完整输出 & 1.15s 阅读期，此时仍保留 s1
+    assert cv.sub_jp == "第一句日语台词"
+    assert cv.sub_zh == "第一句中文"
+
+    # 4) s1 最后完整译文到达，且 s2 在后台提前翻好
+    coord.on_final_zh("s1", "第一句完整中文译文。", now=10.9)
+    coord.on_final_zh("s2", "第二句完整中文译文。", now=11.1)
+    assert cv.sub_jp == "第一句日语台词"
+    assert cv.sub_zh == "第一句完整中文译文。"
+
+    # 5) 未满 1.1s 不提前切走；满 1.1s 后刷新直接一步到位展示 s2 的完整译文
+    coord._flush(now=11.8)
+    assert cv.sub_jp == "第一句日语台词"
+    coord._flush(now=12.1)
+    assert cv.sub_jp == "第二句完整日语"
+    assert cv.sub_zh == "第二句完整中文译文。"
+
+    # 6) 草稿阶段已有译文，定稿时必须无缝保留，不能闪回“…”；且旧草稿 sid 不得串入新句
+    coord.on_running(True)
+    coord.on_partial("スタックしてしまって", now=20.0)
+    coord.on_live_zh("L1", "车子陷住了", now=20.3)
+    assert cv.sub_zh == "车子陷住了"
+    coord.on_segment("s_stack", "スタックしてしまって、もう全然出れんので。", now=20.5)
+    assert cv.sub_zh == "车子陷住了"  # 绝不闪回 "…"
+
+    # 7) 下一句只有日语草稿、还没任何中文时，满 1.1s 也不急着切过去显示“…”
+    coord.on_final_zh("s_stack", "车陷住了，完全出不来了。", now=20.8)
+    coord.on_partial("大雪の影響で", now=22.0)
+    coord._flush(now=22.2)  # 距 final_at 仅 1.4s (< 2.8s) 且新句无中文
+    assert cv.sub_jp == "スタックしてしまって、もう全然出れんので。"
+    assert cv.sub_zh == "车陷住了，完全出不来了。"
+    # 一旦新句收到第一帧中文草稿（且排除旧草稿 L1），立刻切过去
+    coord.on_live_zh("L1", "旧句延迟尾巴", now=22.3)
+    assert cv.sub_zh == "车陷住了，完全出不来了。"
+    coord.on_live_zh("L2", "受大雪影响", now=22.4)
+    assert cv.sub_jp == "大雪の影響で"
+    assert cv.sub_zh == "受大雪影响"

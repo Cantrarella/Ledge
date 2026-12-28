@@ -363,6 +363,9 @@ def main():
             compact.clear_activity("notify")
             island._kick()
             return
+        # 实时字幕进行中，微信/QQ 等普通消息仅通过右侧未读圆点提示，不弹出横幅遮挡台词
+        if compact.sub_on:
+            return
         kind = ev.source_key
         svg_key = kind if kind in ("wechat", "qq") else ""
         glyph = {"mail": G.MAIL, "qq": G.CHAT, "wechat": G.MESSAGE}.get(kind, G.BELL)
@@ -430,53 +433,22 @@ def main():
 
     # ---------------- 实时字幕：收起态显示最新一句 ----------------
     # 收起态紧凑两行显示（上日语、下中文）；无台词空档缩回安静的“聆听待命”窄胶囊，全程不与视频播放态打架
-    sub_st = {"sid": None, "final_done": False}
+    from .ui.compact import CompactSubtitleCoordinator
 
     def _sub_bilingual() -> bool:
         return bool(cfg.get("live.translate.enabled", True))
 
-    def on_partial(jp):
-        if jp:
-            if sub_st["final_done"]:
-                sub_st["final_done"] = False
-                sub_st["sid"] = None
-                compact.set_sub(jp=jp, zh="")
-            else:
-                compact.set_sub(jp=jp)
-            island._kick()
-
-    def on_segment(sid, jp):
-        is_new = (sid != sub_st["sid"])
-        sub_st["sid"] = sid
-        sub_st["final_done"] = True
-        prev_jp = compact.sub_jp or ""
-        if is_new and (not prev_jp or not jp.startswith(prev_jp[:min(4, len(prev_jp))])):
-            compact.set_sub(jp=jp, zh="…" if _sub_bilingual() else "")
-        else:
-            compact.set_sub(jp=jp)
-        island._kick()
-
-    def on_live_zh(sid, zh):
-        if zh and not sub_st["final_done"]:
-            compact.set_sub(zh=zh)
-            island._kick()
-
-    def on_final_zh(sid, zh):
-        # 仅接受当前正在显示的这一句的译文；上一位说话人迟到的译文绝不能覆盖新台词
-        if zh and sub_st["sid"] is not None and sid == sub_st["sid"]:
-            compact.set_sub(zh=zh)
-            island._kick()
-
-    def on_running(on):
-        sub_st["sid"] = None
-        sub_st["final_done"] = False
-        compact.set_sub_running(on, bilingual=_sub_bilingual())
-        island._kick()
-    ctx.live.partial.connect(on_partial)
-    ctx.live.segment.connect(on_segment)
-    ctx.live.live_zh.connect(on_live_zh)
-    ctx.live.final_zh.connect(on_final_zh)
-    ctx.live.running_changed.connect(on_running)
+    sub_coord = CompactSubtitleCoordinator(
+        compact,
+        bilingual_fn=_sub_bilingual,
+        on_update=island._kick,
+        parent=island,
+    )
+    ctx.live.partial.connect(sub_coord.on_partial)
+    ctx.live.segment.connect(sub_coord.on_segment)
+    ctx.live.live_zh.connect(sub_coord.on_live_zh)
+    ctx.live.final_zh.connect(sub_coord.on_final_zh)
+    ctx.live.running_changed.connect(sub_coord.on_running)
     island.play_pause_requested.connect(lambda: ctx.media.play_pause())
     ctx.live.error.connect(lambda m: island.activity({"glyph": G.LIVE, "title": "实时字幕", "sub": m}, 4))
 

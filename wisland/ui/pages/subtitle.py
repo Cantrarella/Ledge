@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
+import time
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
@@ -27,6 +28,10 @@ class LiveView(QtWidgets.QWidget):
         self.partial_sid = ""
         self._latest_live_seq = 0
         self._closed_live_sids = deque(maxlen=16)
+        self._last_final_at = 0.0
+        self._draft_reveal_timer = QtCore.QTimer(self)
+        self._draft_reveal_timer.setSingleShot(True)
+        self._draft_reveal_timer.timeout.connect(self.update)
         self.hint = ""
         self.scroll = 0.0                   # 距离底部（最新一行）的滚动距离，0 = 跟随最新
         self._content_h = 0.0
@@ -84,14 +89,36 @@ class LiveView(QtWidgets.QWidget):
         before = self._content_h
         r = self._row(sid)
         r["zh"], r["final"] = zh, True
+        self._last_final_at = time.monotonic()
         self._grow(before)
         self.update()
+        if self.partial_zh.strip():
+            self._draft_reveal_timer.start(1250)
+
+    def _should_show_draft(self) -> bool:
+        """草稿顶替时机：已有历史句时，须等新句已有中文译文且避开刚定稿的 1.2s 阅读窗口。"""
+        if not (self.partial or self.partial_zh):
+            return False
+        if not self.rows:
+            return True
+        if not self.partial_zh.strip():
+            return False
+        elapsed = time.monotonic() - self._last_final_at
+        if self._last_final_at > 0 and elapsed < 1.2:
+            remain_ms = max(50, int((1.2 - elapsed) * 1000) + 30)
+            if not self._draft_reveal_timer.isActive():
+                self._draft_reveal_timer.start(remain_ms)
+            return False
+        return True
 
     def on_partial(self, jp):
         self.partial = jp
-        self.update()
+        if self._should_show_draft() or not self.rows:
+            self.update()
 
     def clear(self):
+        self._draft_reveal_timer.stop()
+        self._last_final_at = 0.0
         self.rows, self.partial, self.partial_zh, self.partial_sid = [], "", "", ""
         self.scroll = 0.0
         self.update()
@@ -124,7 +151,7 @@ class LiveView(QtWidgets.QWidget):
         fmj, fmz = QtGui.QFontMetrics(fj), QtGui.QFontMetrics(fz)
         flags = int(Qt.AlignmentFlag.AlignLeft) | int(Qt.TextFlag.TextWordWrap)
         items = list(self.rows)
-        if self.partial or self.partial_zh:
+        if self._should_show_draft():
             items.append({"jp": self.partial, "zh": self.partial_zh, "final": False, "draft": True})
         if not items:
             p.setFont(ui_font(12))
@@ -173,7 +200,7 @@ class LiveView(QtWidgets.QWidget):
         fmj, fmz = QtGui.QFontMetrics(fj), QtGui.QFontMetrics(fz)
         flags = int(Qt.AlignmentFlag.AlignLeft) | int(Qt.TextFlag.TextWordWrap)
         items = list(self.rows)
-        if self.partial or self.partial_zh:
+        if self._should_show_draft():
             items.append({"jp": self.partial, "zh": self.partial_zh, "draft": True})
         total = 4.0
         for it in items:

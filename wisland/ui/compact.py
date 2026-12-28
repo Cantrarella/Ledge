@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+from collections import deque
 import math
 import time
 
@@ -1953,3 +1954,263 @@ class CompactView:
             sw = avail - tw - 8
             p.drawText(QtCore.QRectF(x + tw + 8, r.y(), sw, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                        fm2.elidedText(sub, Qt.TextElideMode.ElideRight, int(sw)))
+
+
+class CompactSubtitleCoordinator(QtCore.QObject):
+    """收起态实时字幕协调器：确保每句译文完整展示、无中文不切换、草稿无缝衔接定稿。"""
+
+    READ_HOLD_S = 1.1
+    TRANSLATE_WAIT_MAX_S = 3.5
+
+    def __init__(self, compact: CompactView, bilingual_fn, on_update=None, parent=None):
+        super().__init__(parent)
+        self.compact = compact
+        self.bilingual_fn = bilingual_fn
+        self.on_update = on_update
+        self.sid: str | None = None
+        self.seg_at: float = 0.0
+        self.has_final: bool = False
+        self.final_at: float = 0.0
+        self.queued_seg: tuple[str, str] | None = None
+        self.pending_partial: str = ""
+        self.pending_live_zh: str = ""
+        self.pending_live_sid: str = ""
+        self.live_sid: str = ""
+        self._latest_live_seq: int = 0
+        self._closed_live_sids: deque[str] = deque(maxlen=32)
+        self.cached_finals: dict[str, str] = {}
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._flush)
+
+    @staticmethod
+    def _has_zh(text: str) -> bool:
+        s = (text or "").strip()
+        return bool(s and s != "…")
+
+    @staticmethod
+    def _is_same_utterance(old_jp: str, new_jp: str) -> bool:
+        a = (old_jp or "").strip()
+        b = (new_jp or "").strip()
+        if not a or not b:
+            return False
+        k = min(4, len(a), len(b))
+        return a[:k] == b[:k]
+
+    def _notify(self):
+        if self.on_update is not None:
+            self.on_update()
+
+    def _close_live_sid(self, lsid: str):
+        if lsid and lsid not in self._closed_live_sids:
+            self._closed_live_sids.append(lsid)
+
+    def _accept_live_sid(self, lsid: str) -> bool:
+        if not lsid or lsid in self._closed_live_sids:
+            return False
+        if lsid.startswith("L") and lsid[1:].isdigit():
+            seq = int(lsid[1:])
+            if seq < self._latest_live_seq:
+                return False
+            self._latest_live_seq = seq
+        return True
+
+    def _next_has_zh(self) -> bool:
+        if self.queued_seg is not None:
+            q_sid, q_jp = self.queued_seg
+            if q_sid in self.cached_finals:
+                return True
+            if self._has_zh(self.pending_live_zh) and self._is_same_utterance(self.pending_partial, q_jp):
+                return True
+            return False
+        return self._has_zh(self.pending_live_zh)
+
+    def _can_advance(self, now: float) -> bool:
+        if self.sid is None:
+            return True
+        if not self.bilingual_fn():
+            return True
+        if self.has_final:
+            if (now - self.final_at) < self.READ_HOLD_S:
+                return False
+            # 已有完整译文在屏时，除非下一句已有中文或等待超时，否则不切过去显示“…”
+            if self._has_zh(self.compact.sub_zh) and not self._next_has_zh():
+                return (now - self.final_at) >= self.TRANSLATE_WAIT_MAX_S
+            return True
+        return (now - self.seg_at) >= self.TRANSLATE_WAIT_MAX_S
+
+    def _schedule_flush(self, now: float):
+        if self.sid is None:
+            return
+        if self.has_final:
+            base_wait = self.TRANSLATE_WAIT_MAX_S if (self._has_zh(self.compact.sub_zh) and not self._next_has_zh()) else self.READ_HOLD_S
+            delay_s = max(0.05, base_wait - (now - self.final_at) + 0.02)
+        else:
+            delay_s = max(0.05, self.TRANSLATE_WAIT_MAX_S - (now - self.seg_at) + 0.02)
+        self._timer.start(int(delay_s * 1000))
+
+    def _activate_segment(self, sid: str, jp: str, now: float, inherit_zh: str = ""):
+        self.sid = sid
+        self.seg_at = now
+        if self.live_sid:
+            self._close_live_sid(self.live_sid)
+            self.live_sid = ""
+        cached = self.cached_finals.pop(sid, "")
+        self.has_final = bool(cached)
+        self.final_at = now if cached else 0.0
+        if cached:
+            self.compact.set_sub(jp=jp, zh=cached)
+            self._schedule_flush(now)
+        else:
+            # 同一句话从草稿定稿时无缝保留当前草稿中文，不闪回“…”
+            kept = ""
+            if self._has_zh(inherit_zh):
+                kept = inherit_zh
+            elif self._is_same_utterance(self.compact.sub_jp, jp) and self._has_zh(self.compact.sub_zh):
+                kept = self.compact.sub_zh
+            zh_init = kept if kept else ("…" if self.bilingual_fn() else "")
+            self.compact.set_sub(jp=jp, zh=zh_init)
+            if self.bilingual_fn():
+                self._schedule_flush(now)
+        self._notify()
+
+    def _flush(self, now: float | None = None):
+        cur = time.monotonic() if now is None else now
+        if not self._can_advance(cur):
+            if self.queued_seg is not None or self.pending_partial or self.pending_live_zh:
+                self._schedule_flush(cur)
+            return
+        if self.queued_seg is not None:
+            next_sid, next_jp = self.queued_seg
+            inherit_zh = self.pending_live_zh if self._is_same_utterance(self.pending_partial, next_jp) else ""
+            self.queued_seg = None
+            self.pending_partial = ""
+            self.pending_live_zh = ""
+            self.pending_live_sid = ""
+            self._activate_segment(next_sid, next_jp, cur, inherit_zh=inherit_zh)
+            return
+        if self.pending_partial:
+            jp = self.pending_partial
+            zh = self.pending_live_zh
+            lsid = self.pending_live_sid
+            self.sid = None
+            self.has_final = False
+            self.final_at = 0.0
+            self.pending_partial = ""
+            self.pending_live_zh = ""
+            self.pending_live_sid = ""
+            if lsid:
+                self.live_sid = lsid
+            self.compact.set_sub(jp=jp, zh=zh or ("…" if self.bilingual_fn() else ""))
+            self._notify()
+
+    def on_partial(self, jp: str, now: float | None = None):
+        if not jp:
+            return
+        cur = time.monotonic() if now is None else now
+        if self.sid is None:
+            # 自由草稿阶段：若日文大幅跳变为新句子（非同一句延续），先清掉上一草稿的旧中文，防止图文错位
+            if self.compact.sub_jp and not self._is_same_utterance(self.compact.sub_jp, jp):
+                if self.live_sid:
+                    self._close_live_sid(self.live_sid)
+                    self.live_sid = ""
+                self.compact.set_sub(jp=jp, zh="…" if self.bilingual_fn() else "")
+            else:
+                self.compact.set_sub(jp=jp)
+            self._notify()
+            return
+        self.pending_partial = jp
+        if self._can_advance(cur) and self.queued_seg is None and (
+            not self.bilingual_fn() or self._has_zh(self.pending_live_zh) or not self._has_zh(self.compact.sub_zh)
+        ):
+            self._flush(cur)
+            return
+        self._schedule_flush(cur)
+
+    def on_segment(self, sid: str, jp: str, now: float | None = None):
+        cur = time.monotonic() if now is None else now
+        if sid == self.sid:
+            self.compact.set_sub(jp=jp)
+            self._notify()
+            return
+        if self.sid is None:
+            # 刚处于同句草稿阶段时直接就地定稿，无缝保留已有草稿译文
+            inherit_zh = self.compact.sub_zh if self._is_same_utterance(self.compact.sub_jp, jp) else ""
+            self.pending_partial = ""
+            self.pending_live_zh = ""
+            self.pending_live_sid = ""
+            self._activate_segment(sid, jp, cur, inherit_zh=inherit_zh)
+            return
+        if self.queued_seg is None and (
+            not self.bilingual_fn()
+            or sid in self.cached_finals
+            or (self._has_zh(self.pending_live_zh) and self._is_same_utterance(self.pending_partial, jp))
+        ) and self._can_advance(cur):
+            inherit_zh = self.pending_live_zh if self._is_same_utterance(self.pending_partial, jp) else ""
+            self.pending_partial = ""
+            self.pending_live_zh = ""
+            self.pending_live_sid = ""
+            self._activate_segment(sid, jp, cur, inherit_zh=inherit_zh)
+            return
+        self.queued_seg = (sid, jp)
+        if not self._is_same_utterance(self.pending_partial, jp):
+            self.pending_partial = jp
+            self.pending_live_zh = ""
+            self.pending_live_sid = ""
+        self._schedule_flush(cur)
+
+    def on_live_zh(self, sid: str, zh: str, now: float | None = None):
+        if not zh or not self._accept_live_sid(sid):
+            return
+        cur = time.monotonic() if now is None else now
+        if self.sid is None:
+            if not self.live_sid:
+                self.live_sid = sid
+            elif self.live_sid != sid:
+                self._close_live_sid(self.live_sid)
+                self.live_sid = sid
+            self.compact.set_sub(zh=zh)
+            self._notify()
+            return
+        if self.pending_live_sid and self.pending_live_sid != sid:
+            self._close_live_sid(self.pending_live_sid)
+        self.pending_live_sid = sid
+        self.pending_live_zh = zh
+        if self._can_advance(cur) and (self.queued_seg is not None or self.pending_partial):
+            self._flush(cur)
+
+    def on_final_zh(self, sid: str, zh: str, now: float | None = None):
+        if not zh:
+            return
+        cur = time.monotonic() if now is None else now
+        if self.sid is not None and sid == self.sid:
+            self.has_final = True
+            self.final_at = cur
+            self.compact.set_sub(zh=zh)
+            self._notify()
+            if self.queued_seg is not None or self.pending_partial:
+                self._schedule_flush(cur)
+            return
+        self.cached_finals[sid] = zh
+        if len(self.cached_finals) > 16:
+            oldest = next(iter(self.cached_finals))
+            self.cached_finals.pop(oldest, None)
+        if self.queued_seg is not None and self.queued_seg[0] == sid and self._can_advance(cur):
+            self._flush(cur)
+
+    def on_running(self, on: bool):
+        self._timer.stop()
+        self.sid = None
+        self.seg_at = 0.0
+        self.has_final = False
+        self.final_at = 0.0
+        self.queued_seg = None
+        self.pending_partial = ""
+        self.pending_live_zh = ""
+        self.pending_live_sid = ""
+        self.live_sid = ""
+        self._latest_live_seq = 0
+        self._closed_live_sids.clear()
+        self.cached_finals.clear()
+        self.compact.set_sub_running(on, bilingual=self.bilingual_fn())
+        self._notify()
