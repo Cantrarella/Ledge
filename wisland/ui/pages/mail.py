@@ -1188,6 +1188,16 @@ class MailPage(Page):
         unread_count = sum(1 for h in all_hdrs if not h.is_read)
         total_count = len(all_hdrs)
 
+        # 若所有启用账号均无未读邮件，确保通知栏邮件黄点同步清零
+        if mgr is not None and self.ctx is not None:
+            notify_svc = getattr(self.ctx, "notify", None)
+            if notify_svc is not None:
+                global_unread = sum(1 for h in mgr.all_headers(None) if not h.is_read)
+                if global_unread == 0:
+                    ctrl = getattr(notify_svc, "controller", None)
+                    if ctrl is not None and int(ctrl.counts.get("mail", 0) or 0) > 0:
+                        notify_svc.clear("mail")
+
         self.btn_filter_all.set_text(f"全部 {total_count}")
         self.btn_filter_unread.set_text(f"未读 {unread_count}")
         self.btn_mark_read.setEnabled(unread_count > 0)

@@ -319,6 +319,7 @@ class MailMonitorService(QtCore.QObject):
         self._unread_by_account: dict[str, set[tuple[str, str]]] = {}
         self._internal_new_mail.connect(self._handle_new_mail_on_main)
         self._mgr.accounts_changed.connect(self.sync_accounts)
+        self._mgr.headers_updated.connect(self._on_manager_headers_updated)
 
     def start(self):
         self._running = True
@@ -466,8 +467,9 @@ class MailMonitorService(QtCore.QObject):
 
         unread_set = self._unread_by_account.setdefault(account_id, set())
         for h in hdrs:
-            if not h.is_read:
-                unread_set.add((str(uid_validity or h.uid_validity or ""), str(h.uid)))
+            if h.is_read:
+                continue
+            unread_set.add((str(uid_validity or h.uid_validity or ""), str(h.uid)))
 
             if self._ctrl is None:
                 continue
@@ -504,19 +506,37 @@ class MailMonitorService(QtCore.QObject):
     def unread_count_for_account(self, account_id: str) -> int:
         return len(self._unread_by_account.get(account_id, set()))
 
-    def mark_account_seen(self, account_id: str, uid: str | None = None, uid_validity: str = ""):
-        """查看对应邮件或该账号后，只清除该账号的未读，不影响其他账号。"""
+    @QtCore.Slot(str, list)
+    def _on_manager_headers_updated(self, account_id: str, hdrs: list):
+        """当邮箱列表同步或本机标为已读后，对账并清理已读邮件对应的通知未读计数。"""
         unread_set = self._unread_by_account.get(account_id)
-        if not unread_set:
-            return
-        if uid is None:
-            unread_set.clear()
-        else:
-            u = str(uid)
-            to_del = {k for k in unread_set if k[1] == u and (not uid_validity or not k[0] or k[0] == uid_validity)}
-            unread_set.difference_update(to_del)
-        if not unread_set:
-            self._unread_by_account.pop(account_id, None)
+        if unread_set:
+            read_uids = {str(getattr(h, "uid", "")) for h in (hdrs or []) if getattr(h, "is_read", False)}
+            unread_uids = {str(getattr(h, "uid", "")) for h in (hdrs or []) if not getattr(h, "is_read", False)}
+            # 既移除明确已读的 UID，也移除最新列表已覆盖却不再未读的 UID
+            if read_uids or hdrs:
+                to_del = {
+                    k for k in unread_set
+                    if k[1] in read_uids or (hdrs and k[1] not in unread_uids)
+                }
+                if to_del:
+                    unread_set.difference_update(to_del)
+            if not unread_set:
+                self._unread_by_account.pop(account_id, None)
+        self._sync_controller_mail_count()
+
+    def mark_account_seen(self, account_id: str, uid: str | None = None, uid_validity: str = ""):
+        """查看对应邮件或该账号后，只清除该账号的未读，不影响其他账号；全部无未读时清零通知红点。"""
+        unread_set = self._unread_by_account.get(account_id)
+        if unread_set:
+            if uid is None:
+                unread_set.clear()
+            else:
+                u = str(uid)
+                to_del = {k for k in unread_set if k[1] == u and (not uid_validity or not k[0] or k[0] == uid_validity)}
+                unread_set.difference_update(to_del)
+            if not unread_set:
+                self._unread_by_account.pop(account_id, None)
         self._sync_controller_mail_count()
 
     def _sync_controller_mail_count(self):

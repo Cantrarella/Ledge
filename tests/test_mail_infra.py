@@ -432,6 +432,59 @@ class TestMailInfra(unittest.TestCase):
             theme.set_mode(orig_mode)
             mgr.shutdown()
 
+    def test_mail_monitor_clears_badge_when_read_synced_or_already_read(self):
+        from wisland.services.mail import MailAccountManager, MailHeader
+        from wisland.services.mail.monitor import MailMonitorService
+        from wisland.services.notifications import NotificationController
+
+        creds = InMemoryCredentialStore()
+        mgr = MailAccountManager(config_obj=self.cfg, cred_store=creds, client_factory=lambda *a: _FakeIMAP(*a))
+        ctrl = NotificationController()
+        mon = MailMonitorService(mgr, controller=ctrl, config_obj=self.cfg)
+        try:
+            acc = MailAccount(
+                id="acc_badge",
+                provider="qq",
+                email="badge@qq.com",
+                display_name="BadgeQQ",
+                username="badge@qq.com",
+                host="imap.qq.com",
+                port=993,
+                security="ssl",
+                enabled=True,
+                credential_key="Wisland/mail/acc_badge",
+            )
+            creds.save_secret(acc.credential_key, acc.email, "secret")
+            mgr._accounts = [acc]
+            mon._running = True
+            mon._workers["acc_badge"] = type("W", (), {"stop": lambda *a: None})()
+
+            # 1) 已读邮件不应触发通知红点
+            mon._handle_new_mail_on_main(
+                "acc_badge",
+                "100",
+                [MailHeader(uid="1", account_id="acc_badge", sender="a@b.com", subject="已读", received_at=1.0, is_read=True, uid_validity="100")],
+            )
+            self.assertEqual(int(ctrl.counts.get("mail", 0) or 0), 0)
+
+            # 2) 未读邮件触发红点；随后外部同步 headers_updated 变为已读，红点应自动清零
+            mon._handle_new_mail_on_main(
+                "acc_badge",
+                "100",
+                [MailHeader(uid="2", account_id="acc_badge", sender="a@b.com", subject="未读", received_at=2.0, is_read=False, uid_validity="100")],
+            )
+            self.assertEqual(int(ctrl.counts.get("mail", 0) or 0), 1)
+
+            mgr.headers_updated.emit(
+                "acc_badge",
+                [MailHeader(uid="2", account_id="acc_badge", sender="a@b.com", subject="未读", received_at=2.0, is_read=True, uid_validity="100")],
+            )
+            self.app.processEvents()
+            self.assertEqual(int(ctrl.counts.get("mail", 0) or 0), 0)
+        finally:
+            mon.stop()
+            mgr.shutdown()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
