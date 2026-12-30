@@ -105,12 +105,13 @@ class Backdrop(QtCore.QObject):
         self.state: tuple = (None, QtCore.QRect(), 0.5)
         self._sig = None
         self._lock = threading.Lock()
-        self._want: tuple | None = None     # (逻辑区域, 物理区域)
+        self._want: tuple | None = None     # (逻辑区域, 物理区域, pre_grabbed_img_or_None)
         self._interval = 0.1
+        self._last_self_grab = 0.0
         self._wake = threading.Event()
         self._stop = False
         self._thread = threading.Thread(target=self._run, name="wisland-glass", daemon=True)
-        # 参与屏幕捕获时：只在自己截取背景的那一瞬间把灵动岛排除，截完立即恢复
+        # 参与屏幕捕获时：由主线程在需要采样时短暂排除自己，绝不在后台线程跨线程操作 HWND
         self.hwnd = 0
         self.self_exclude = False
         self._started = False
@@ -152,12 +153,28 @@ class Backdrop(QtCore.QObject):
         px = sg.x() + round((r.x() - sg.x()) * dpr)
         py = sg.y() + round((r.y() - sg.y()) * dpr)
         phys = (px, py, round(r.width() * dpr), round(r.height() * dpr))
+        pre_img = None
+        moved = self._want is None or self._want[0] != r
+        if self.self_exclude and self.hwnd:
+            # 仅在主线程同步切换 SetWindowDisplayAffinity，避免跨线程操作与 8Hz 录屏闪烁
+            now = time.monotonic()
+            eff_interval = max(float(interval), 1.5)
+            if not moved and not urgent and (now - self._last_self_grab) < eff_interval:
+                return
+            self._last_self_grab = now
+            tw, th = max(2, r.width() // DOWN), max(2, r.height() // DOWN)
+            _u32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
+            try:
+                pre_img = grab_tiny(phys[0], phys[1], phys[2], phys[3], tw, th)
+            finally:
+                _u32.SetWindowDisplayAffinity(self.hwnd, 0)
+            if pre_img is None:
+                return
         with self._lock:
-            new = (QtCore.QRect(r), phys)
-            moved = self._want is None or self._want[0] != new[0]
+            new = (QtCore.QRect(r), phys, pre_img)
             self._want = new
-            self._interval = interval
-        if urgent or moved:
+            self._interval = max(float(interval), 1.5) if (self.self_exclude and self.hwnd) else interval
+        if urgent or moved or pre_img is not None:
             self._wake.set()
 
     def _run(self):
@@ -179,6 +196,9 @@ class Backdrop(QtCore.QObject):
                 time.sleep(1 / 45 - gap)
             with self._lock:
                 want = self._want
+                if self.self_exclude and self.hwnd and want is not None:
+                    # self_exclude 模式下等待下一次主线程 request() 投递截屏，不在后台线程自发切 affinity
+                    self._want = None
             if want is None:
                 continue
             last = time.perf_counter()
@@ -188,16 +208,14 @@ class Backdrop(QtCore.QObject):
                 import traceback
                 traceback.print_exc()
 
-    def _capture(self, r: QtCore.QRect, phys):
-        tw, th = max(2, r.width() // DOWN), max(2, r.height() // DOWN)
-        toggle = self.self_exclude and self.hwnd
-        if toggle:
-            _u32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
-        try:
+    def _capture(self, r: QtCore.QRect, phys, pre_img=None):
+        if pre_img is not None:
+            img = pre_img
+        else:
+            if self.self_exclude and self.hwnd:
+                return
+            tw, th = max(2, r.width() // DOWN), max(2, r.height() // DOWN)
             img = grab_tiny(phys[0], phys[1], phys[2], phys[3], tw, th)
-        finally:
-            if toggle:
-                _u32.SetWindowDisplayAffinity(self.hwnd, 0)
         if img is None:
             return
         img = img.convertToFormat(QtGui.QImage.Format.Format_ARGB32_Premultiplied)

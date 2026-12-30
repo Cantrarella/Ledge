@@ -238,7 +238,6 @@ class Island(QtWidgets.QWidget):
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._tick)
         self.poll = QtCore.QTimer(self, interval=25, timeout=self._poll_hover)
-        self._click_timer = QtCore.QTimer(self, singleShot=True, timeout=self._single_click)
         self._minute_timer = QtCore.QTimer(self, singleShot=True, timeout=self._on_minute_tick)
         self._dbl_filter = _BlankDoubleClick(self)
         app_inst = QtWidgets.QApplication.instance()
@@ -1834,43 +1833,59 @@ class Island(QtWidgets.QWidget):
         sx, sy = self._spot_pos.x(), self._spot_pos.y()
         t_now = self._spot_phase
 
-        active_pts: list[tuple[float, float, float, float]] = []
-        for bx, by, ph, sp in SPOT_NODES:
-            nx = cx + (bx - 280.0) + math.cos(t_now * sp + ph) * 6.0
-            ny = cy + (by - 139.0) + math.sin(t_now * sp + ph) * 6.0
-            dist = math.hypot(nx - sx, ny - sy)
-            if dist < r_lim:
-                fa = (1.0 - dist / r_lim) ** 1.4
-                active_pts.append((nx, ny, dist, fa))
+        # 单帧几何缓存：避免同一帧内岛体与多张 Card 透射补偿重复跑 O(N²) 节点距离计算
+        cache_key = (round(cx, 1), round(cy, 1), round(sx, 1), round(sy, 1), round(t_now, 4), round(r_lim, 1))
+        cached = getattr(self, "_constellation_cache", None)
+        if cached is not None and cached[0] == cache_key:
+            tethers, links, dots = cached[1]
+        else:
+            active_pts: list[tuple[float, float, float, float]] = []
+            for bx, by, ph, sp in SPOT_NODES:
+                nx = cx + (bx - 280.0) + math.cos(t_now * sp + ph) * 6.0
+                ny = cy + (by - 139.0) + math.sin(t_now * sp + ph) * 6.0
+                dist = math.hypot(nx - sx, ny - sy)
+                if dist < r_lim:
+                    fa = (1.0 - dist / r_lim) ** 1.4
+                    active_pts.append((nx, ny, dist, fa))
 
-        n_act = len(active_pts)
-        for i in range(n_act):
-            ax, ay, adist, fa = active_pts[i]
-            if adist < 115.0:
-                ta = clamp((1.0 - adist / 115.0) * base_a * 0.85, 0.0, 1.0)
-                if ta > 0.004:
-                    c_tether = QtGui.QColor(prgb[0], prgb[1], prgb[2])
-                    c_tether.setAlphaF(ta)
-                    p.setPen(QtGui.QPen(c_tether, 0.9))
-                    p.drawLine(QtCore.QPointF(sx, sy), QtCore.QPointF(ax, ay))
+            tethers: list[tuple[float, float, float]] = []
+            links: list[tuple[float, float, float, float, float]] = []
+            dots: list[tuple[float, float, float, float]] = []
+            n_act = len(active_pts)
+            for i in range(n_act):
+                ax, ay, adist, fa = active_pts[i]
+                if adist < 115.0:
+                    tethers.append((ax, ay, (1.0 - adist / 115.0) * 0.85))
+                for j in range(i + 1, n_act):
+                    bx_pt, by_pt, _bdist, fb = active_pts[j]
+                    d2 = math.hypot(ax - bx_pt, ay - by_pt)
+                    if d2 < 95.0:
+                        links.append((ax, ay, bx_pt, by_pt, (1.0 - d2 / 95.0) * min(fa, fb) * 1.3))
+                dots.append((ax, ay, 2.0 + fa * 1.2, fa * 1.8))
+            self._constellation_cache = (cache_key, (tethers, links, dots))
 
-            for j in range(i + 1, n_act):
-                bx_pt, by_pt, _bdist, fb = active_pts[j]
-                d2 = math.hypot(ax - bx_pt, ay - by_pt)
-                if d2 < 95.0:
-                    link_a = clamp((1.0 - d2 / 95.0) * min(fa, fb) * base_a * 1.3, 0.0, 1.0)
-                    if link_a > 0.004:
-                        c_link = QtGui.QColor(rgb[0], rgb[1], rgb[2])
-                        c_link.setAlphaF(link_a)
-                        p.setPen(QtGui.QPen(c_link, 1.0))
-                        p.drawLine(QtCore.QPointF(ax, ay), QtCore.QPointF(bx_pt, by_pt))
+        for ax, ay, w_a in tethers:
+            ta = clamp(w_a * base_a, 0.0, 1.0)
+            if ta > 0.004:
+                c_tether = QtGui.QColor(prgb[0], prgb[1], prgb[2])
+                c_tether.setAlphaF(ta)
+                p.setPen(QtGui.QPen(c_tether, 0.9))
+                p.drawLine(QtCore.QPointF(sx, sy), QtCore.QPointF(ax, ay))
 
-            dot_a = clamp(fa * base_a * 1.8, 0.0, 1.0)
+        for ax, ay, bx_pt, by_pt, w_a in links:
+            link_a = clamp(w_a * base_a, 0.0, 1.0)
+            if link_a > 0.004:
+                c_link = QtGui.QColor(rgb[0], rgb[1], rgb[2])
+                c_link.setAlphaF(link_a)
+                p.setPen(QtGui.QPen(c_link, 1.0))
+                p.drawLine(QtCore.QPointF(ax, ay), QtCore.QPointF(bx_pt, by_pt))
+
+        p.setPen(Qt.PenStyle.NoPen)
+        for ax, ay, dot_r, w_a in dots:
+            dot_a = clamp(w_a * base_a, 0.0, 1.0)
             if dot_a > 0.004:
-                dot_r = 2.0 + fa * 1.2
                 c_dot = QtGui.QColor(prgb[0], prgb[1], prgb[2])
                 c_dot.setAlphaF(dot_a)
-                p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(c_dot)
                 p.drawEllipse(QtCore.QPointF(ax, ay), dot_r, dot_r)
 
@@ -2145,8 +2160,8 @@ class Island(QtWidgets.QWidget):
             self._out_since = None
             self.locks.discard("pin")
             if not self.expanded and self.expand_mode() != "never":
-                if self._press is not None or self._click_timer.isActive() or (user32.GetAsyncKeyState(0x01) & 0x8000):
-                    self._hover_since = now       # 鼠标按下或等待双击期间不自动展开，防止打断双击长关
+                if self._press is not None or (user32.GetAsyncKeyState(0x01) & 0x8000):
+                    self._hover_since = now       # 鼠标按下期间不自动展开
                 elif self._hover_since is None:
                     self._hover_since = now
                 elif (now - self._hover_since) * 1000 >= cfg.get("island.hover_expand_ms", 220):
@@ -2201,8 +2216,8 @@ class Island(QtWidgets.QWidget):
             self.menu_requested.emit(e.globalPosition().toPoint())
 
     def mouseMoveEvent(self, e):
-        # 按住并移动即开始拖动（不需要长按）；固定时不允许拖动
-        if self._press is not None and (e.position() - self._press).manhattanLength() > 4:
+        # 按住并移动即开始拖动（阈值 9px 避免高 DPI 手抖误判）；固定时不允许拖动
+        if self._press is not None and (e.position() - self._press).manhattanLength() > 9:
             self._press = None
             self._press_ctx = None
             self.begin_drag(QtGui.QCursor.pos())
@@ -2286,7 +2301,7 @@ class Island(QtWidgets.QWidget):
             return
         if zone == "island" and self.mode == "anchored" and not self.expanded \
                 and self.expand_mode() != "never":
-            self._click_timer.start(QtWidgets.QApplication.doubleClickInterval())
+            self._single_click()
 
     def _single_click(self):
         if self.mode == "anchored" and not self.expanded and self.expand_mode() != "never":
@@ -2299,15 +2314,13 @@ class Island(QtWidgets.QWidget):
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton and self._on_play_button(e.position()):
-            self.play_pause_requested.emit()       # 快速连点播放键：当作第二次点击，不切换长关
+            self.play_pause_requested.emit()       # 快速连点播放键
             return
         if e.button() == Qt.MouseButton.LeftButton and not self.expanded:
             if self._on_notify_banner(e.position())[0] or self._on_life_banner(e.position())[0]:
-                return                             # 连续点击通知/生活提醒横幅或关闭键，不误触发长关
-        if e.button() == Qt.MouseButton.LeftButton and self._inside(e.globalPosition().toPoint()):
-            self._click_timer.stop()
-            self._press = None
-            self.toggle_long_off()
+                return                             # 连续点击通知/生活提醒横幅或关闭键
+        # 方案 A：移除岛体双击长关以保证单击 0ms 瞬时展开；长关模式通过右键/托盘菜单切换
+        self._press = None
 
     def toggle_long_off(self):
         """双击：悬停展开 ↔ 长关（常驻展开时双击也切到长关）。"""
@@ -2660,7 +2673,6 @@ class Island(QtWidgets.QWidget):
             pass
         self.timer.stop()
         self.poll.stop()
-        self._click_timer.stop()
         self._minute_timer.stop()
         self._life_timer.stop()
         self.unread_dock._timer.stop()

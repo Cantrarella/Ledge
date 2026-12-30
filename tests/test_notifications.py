@@ -414,12 +414,10 @@ class TestNotifications(unittest.TestCase):
         ev = raw_record_to_event({"notification_id": "1", "app_identity": "", "app_name": "未知应用"}, lambda _i: "")
         self.assertEqual(ev.source_key, "other")
 
-        # 验证 mailcheck 与 app 入口所需兼容导出完整
-        from wisland.services.mailcheck import MailCheckService
+        # 验证 app 入口所需兼容导出完整
         from wisland.services.notify import thunderbird_profile, inbox_files
         from wisland.ui.compact import CompactView, H_IDLE, H_NOTIFY
         import wisland.app  # noqa: F401
-        self.assertIsNotNone(MailCheckService)
         self.assertTrue(callable(thunderbird_profile))
         self.assertTrue(callable(inbox_files))
 
