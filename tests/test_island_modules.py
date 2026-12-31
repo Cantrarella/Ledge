@@ -472,3 +472,48 @@ def test_settings_reopen_resets_to_general_and_page_gear_routes_context(tmp_path
             SettingsWindow._instance.close()
             SettingsWindow._instance.deleteLater()
         SettingsWindow._instance = orig_inst
+
+
+def test_island_drag_survives_uipi_async_key_blocked(monkeypatch):
+    """回归：前台为管理员权限窗口时 GetAsyncKeyState(0x01) 被 UIPI 屏蔽返回 0，grabMouse 期间仍保持拖拽不秒断，直到左键释放。"""
+    from PySide6 import QtCore, QtGui, QtWidgets
+    from wisland.ui import island as island_mod
+    from wisland.ui.island import Island
+    from wisland.ui.pages.base import Page
+
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    class _StubPage(Page):
+        key, glyph, title, height, panel_width, panel_height = "home", "h", "首页", 120, 419, 140
+
+    isl = Island(pages=[_StubPage(None)])
+    isl.show()
+    app.processEvents()
+    try:
+        # 模拟 UIPI 屏蔽 GetAsyncKeyState(0x01) 返回 0，且窗口已 grabMouse()
+        monkeypatch.setattr(island_mod.user32, "GetAsyncKeyState", lambda vk: 0)
+        monkeypatch.setattr(QtWidgets.QWidget, "mouseGrabber", staticmethod(lambda: isl))
+
+        start_pt = isl.body.center().toPoint() + isl._win_origin
+        isl.begin_drag(start_pt)
+        assert isl.mode == "drag"
+        assert isl._drag_grabbed is True
+
+        # _tick 运行时虽然 GetAsyncKeyState 返回 0，但因处于 grabMouse 状态，绝不误判松手
+        isl._tick()
+        assert isl.mode == "drag"
+
+        # 真实收到左键 mouseReleaseEvent 时正常结束拖拽并释放抓手
+        rel = QtGui.QMouseEvent(
+            QtCore.QEvent.Type.MouseButtonRelease,
+            isl.body.center(),
+            QtCore.QPointF(start_pt),
+            QtCore.Qt.MouseButton.LeftButton,
+            QtCore.Qt.MouseButton.NoButton,
+            QtCore.Qt.KeyboardModifier.NoModifier,
+        )
+        isl.mouseReleaseEvent(rel)
+        assert isl.mode in ("snap", "anchored")
+        assert isl._drag_grabbed is False
+    finally:
+        isl.close()

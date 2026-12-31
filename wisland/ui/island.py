@@ -152,6 +152,7 @@ class Island(QtWidgets.QWidget):
         self.content_a = Spring(0, 700, 1.0, 0.01)
         self.compact_a = Spring(1, 700, 1.0, 0.01)
         self.drag_off = QtCore.QPointF()
+        self._drag_grabbed = False
         self.locks: set[str] = set()
         self._t0 = time.perf_counter()
         self._last = self._t0
@@ -977,10 +978,23 @@ class Island(QtWidgets.QWidget):
         self.drag_off = c - gpos_f
         if not (self.body.contains(gpos_f - QtCore.QPointF(self._win_origin))):
             self.drag_off = QtCore.QPointF(0, 0)
+        if self.isVisible():
+            try:
+                self.grabMouse()
+                self._drag_grabbed = True
+            except Exception:  # noqa: BLE001
+                self._drag_grabbed = False
         QtWidgets.QApplication.setOverrideCursor(Qt.CursorShape.ClosedHandCursor)
         self._kick()
 
     def _end_drag(self, gpos: QtCore.QPoint | None = None):
+        if self._drag_grabbed:
+            self._drag_grabbed = False
+            try:
+                if QtWidgets.QWidget.mouseGrabber() is self:
+                    self.releaseMouse()
+            except Exception:  # noqa: BLE001
+                pass
         QtWidgets.QApplication.restoreOverrideCursor()
         c = QtCore.QPointF(self.fx.x, self.fy.x)
         gcur = QtCore.QPoint(gpos) if gpos is not None else QtGui.QCursor.pos()
@@ -1126,7 +1140,10 @@ class Island(QtWidgets.QWidget):
             cand_scr = QtGui.QGuiApplication.screenAt(gcur)
             if cand_scr is not None and cand_scr is not self.scr:
                 self._switch_active_screen(cand_scr, gcur)
-            if not (user32.GetAsyncKeyState(0x01) & 0x8000):
+            # 当抓手成功 grabMouse 后由 mouseReleaseEvent 结束拖拽，避免前台为管理员权限窗口时 GetAsyncKeyState 被 UIPI 屏蔽误判松手
+            grab_lost = self._drag_grabbed and QtWidgets.QWidget.mouseGrabber() is not self
+            btn_down = bool(QtWidgets.QApplication.mouseButtons() & Qt.MouseButton.LeftButton) or bool(user32.GetAsyncKeyState(0x01) & 0x8000)
+            if (not self._drag_grabbed or grab_lost) and not btn_down:
                 self._end_drag(gcur)
             else:
                 cp = self._clamp_drag_center(QtCore.QPointF(gcur) + self.drag_off, gcur)
@@ -2271,6 +2288,11 @@ class Island(QtWidgets.QWidget):
         return True, False
 
     def mouseReleaseEvent(self, e):
+        if self.mode == "drag" and e.button() == Qt.MouseButton.LeftButton:
+            self._press = None
+            self._press_ctx = None
+            self._end_drag(e.globalPosition().toPoint())
+            return
         press_pos = self._press
         press_ctx = self._press_ctx
         self._press = None
